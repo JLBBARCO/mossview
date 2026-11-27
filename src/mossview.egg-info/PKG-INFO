@@ -73,15 +73,15 @@ This correction is a heuristic for numeric discrepancies and `ARX` values. It is
 
 ## Repository components
 
-| Path | Purpose |
-| --- | --- |
-| `src/mossview/cli.py` | Main application: file reading, association, limited validation, and plotting. |
-| `data-control/` | Local sample `.mos`, `.job`, and image files. This directory is ignored by Git. |
-| `legado/main.py` | Independent plotting simulator for damped sine waves and Lissajous curves; it is not called by the current MossView application. |
-| `legado/executables/` | Historical DOS/MBPLOT-related executables, separate from the main application. |
-| `website/` | Minimal website content; it does not provide a working viewer interface. |
-| `pyproject.toml` | Package metadata and Semantic Release configuration. |
-| `.github/workflows/` | Release and PyPI publishing automation. |
+| Path                  | Purpose                                                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `src/mossview/cli.py` | Main application: file reading, association, limited validation, and plotting.                                                   |
+| `data-control/`       | Local sample `.mos`, `.job`, and image files. This directory is ignored by Git.                                                  |
+| `legado/main.py`      | Independent plotting simulator for damped sine waves and Lissajous curves; it is not called by the current MossView application. |
+| `legado/executables/` | Historical DOS/MBPLOT-related executables, separate from the main application.                                                   |
+| `website/`            | Minimal website content; it does not provide a working viewer interface.                                                         |
+| `pyproject.toml`      | Package metadata and Semantic Release configuration.                                                                             |
+| `.github/workflows/`  | Release and PyPI publishing automation.                                                                                          |
 
 ## Current scope and limitations
 
@@ -93,7 +93,7 @@ This correction is a heuristic for numeric discrepancies and `ARX` values. It is
 
 ## Development and releases
 
-Release versions are controlled by [.github/version.txt](.github/version.txt):
+Release versions are controlled by [version.txt](version.txt):
 
 - `main` uses the `release` entry and creates a stable PyPI release.
 - `beta` uses the `pre-release` entry and creates a prerelease. If the entry has no
