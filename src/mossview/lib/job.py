@@ -19,6 +19,8 @@ def parse_job_file(job_path: Path) -> dict:
         'vmax_raw': 10.0,
         'nd': None,
         'triang': True,
+        'pfp': None,
+        'fold': True,
         'bkg': None,
         'chi2': None,
         'sites': [],
@@ -67,6 +69,15 @@ def parse_job_file(job_path: Path) -> dict:
             if triang_m:
                 val = triang_m.group(1).upper()
                 info['triang'] = val in ('TRUE', 'T')
+
+        # Parâmetros de Dobragem (PFP / FOLDAT / FOLD) do NORMOS
+        pfp_m = re.search(r'(?:PFP|FOLDAT)\s*=\s*([+-]?\d+\.?\d*)', content, re.IGNORECASE)
+        if pfp_m:
+            info['pfp'] = float(pfp_m.group(1))
+
+        fold_m = re.search(r'\bFOLD\s*=\s*\.?(TRUE|FALSE|T|F)\.?', content, re.IGNORECASE)
+        if fold_m:
+            info['fold'] = fold_m.group(1).upper() in ('TRUE', 'T')
 
         # Baseline (BKG) da tabela de parâmetros ou &PARAM
         bkg_m = re.search(r'^\s*\d+\s+BKG(?:\(\d+\))?\s+[+-]?\d+\.?\d*\s+([+-]?\d+\.?\d*)', content, re.MULTILINE | re.IGNORECASE)

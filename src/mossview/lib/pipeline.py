@@ -53,16 +53,31 @@ def load_and_process_spectrum(file_path_str: str, fold: bool = False) -> Dict[st
     title = job_info.get('title', '')
     triang = job_info.get('triang', True)
 
-    # 3. Dobragem (folding) simétrica se necessária
+    # 3. Dobragem (folding) simétrica com alinhamento ótimo (Overlap Function)
     folding_applied = False
-    if fold or (triang and len(counts) >= 1024 and job_info.get('nd') in (512, 1024)):
+    folding_point = job_info.get('pfp')
+    branch1 = None
+    branch2 = None
+
+    should_fold = fold or (
+        job_info.get('fold', True) and triang and len(counts) >= 1024
+        and (job_info.get('nd') in (512, 1024) or job_info.get('nd') is None)
+    )
+
+    if should_fold:
         target_ch = 512 if len(counts) >= 1024 else len(counts) // 2
-        counts = fold_spectrum(counts, target_channels=target_ch)
+        counts, branch1, branch2, folding_point = fold_spectrum(
+            counts, target_channels=target_ch, folding_point=folding_point,
+            auto_align=True, return_branches=True
+        )
         folding_applied = True
 
     # 4. Ajuste de direção do transdutor se VMAX < 0
     if vmax_raw < 0:
         counts = counts[::-1]
+        if branch1 is not None and branch2 is not None:
+            branch1 = branch1[::-1]
+            branch2 = branch2[::-1]
 
     # 5. Eixo de velocidades
     velocity = calculate_velocity_scale(len(counts), vmax)
@@ -81,6 +96,9 @@ def load_and_process_spectrum(file_path_str: str, fold: bool = False) -> Dict[st
         'job_path': job_path,
         'job_info': job_info,
         'counts': counts,
+        'branch1': branch1,
+        'branch2': branch2,
+        'folding_point': folding_point,
         'meta': meta,
         'velocity': velocity,
         'vmax': vmax,
@@ -277,7 +295,8 @@ def run_plot_flow(file_path_str: str, output_image_path: Optional[Path] = None,
 
     print(f"[OK] Espectro .MOS carregado: {len(data['counts'])} canais lidos.")
     if data['folding_applied']:
-        print(f"[INFO] Dobragem simétrica (folding) aplicada: {len(data['counts'])} canais.")
+        fp_str = f" (PFP: {data['folding_point']:.2f})" if data.get('folding_point') is not None else ""
+        print(f"[INFO] Dobragem simétrica com alinhamento ótimo (Overlap Function) aplicada: {len(data['counts'])} canais{fp_str}.")
     if data['vmax_raw'] < 0:
         print("[INFO] Orientação do transdutor (VMAX < 0): canais alinhados ao eixo de velocidade crescente.")
 
@@ -304,5 +323,8 @@ def run_plot_flow(file_path_str: str, output_image_path: Optional[Path] = None,
         subspectra=data['subspectra'],
         model=data['model'],
         show_gui=show_gui,
-        dpi=dpi
+        dpi=dpi,
+        branch1=data.get('branch1'),
+        branch2=data.get('branch2'),
+        folding_point=data.get('folding_point')
     )

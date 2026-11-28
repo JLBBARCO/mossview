@@ -694,12 +694,15 @@ class MossViewGUI(BaseAppWindow):
         bkg = self.spectrum_data["job_info"].get("bkg") or np.max(counts)
         chi2 = self.spectrum_data["job_info"].get("chi2")
         chi2_str = f"{chi2:.2f}" if chi2 is not None else "N/A"
+        pfp = self.spectrum_data.get("folding_point")
+        pfp_str = f" | PFP: {pfp:.2f}" if pfp is not None else ""
 
         stats_text = (
             f"Canais: {len(counts)} | "
             f"Vmax: ±{vmax:.2f} mm/s | "
             f"BKG: {int(bkg):,} | "
             f"Chi²: {chi2_str}"
+            f"{pfp_str}"
         )
         self.lbl_stats.configure(text=stats_text)
 
@@ -753,6 +756,9 @@ class MossViewGUI(BaseAppWindow):
                 show_gui=False,
                 return_fig=True,
                 fig=self.fig,
+                branch1=self.spectrum_data.get("branch1"),
+                branch2=self.spectrum_data.get("branch2"),
+                folding_point=self.spectrum_data.get("folding_point"),
             )
 
             # Embarca a figura no Tkinter Canvas
@@ -793,6 +799,9 @@ class MossViewGUI(BaseAppWindow):
                 model=self.spectrum_data["model"],
                 show_gui=True,
                 dpi=150,
+                branch1=self.spectrum_data.get("branch1"),
+                branch2=self.spectrum_data.get("branch2"),
+                folding_point=self.spectrum_data.get("folding_point"),
             )
         except Exception as e:
             messagebox.showerror("Erro", f"Não foi possível abrir janela externa:\n{e}")

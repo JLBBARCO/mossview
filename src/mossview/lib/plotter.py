@@ -16,7 +16,9 @@ def plot_mossbauer(velocity: np.ndarray, counts: np.ndarray, title: str,
                    job_name: str, mos_name: str, output_image_path: Optional[Path] = None,
                    y_theo: Optional[np.ndarray] = None, subspectra: Optional[List[np.ndarray]] = None,
                    model: Optional[MossbauerModel] = None, show_gui: bool = True,
-                   dpi: int = 150, return_fig: bool = False, fig: Optional[plt.Figure] = None):
+                   dpi: int = 150, return_fig: bool = False, fig: Optional[plt.Figure] = None,
+                   branch1: Optional[np.ndarray] = None, branch2: Optional[np.ndarray] = None,
+                   folding_point: Optional[float] = None):
     """
     Substituto interpretado em Python do utilitário MBPLOT.EXE.
     Renderiza o espectro Mössbauer com:
@@ -27,7 +29,15 @@ def plot_mossbauer(velocity: np.ndarray, counts: np.ndarray, title: str,
     - Inset / Subgráfico com a distribuição de campo hiperfino P(Bhf) quando houver
     - Caixa informativa com metadados e parâmetros físicos
     """
-    baseline = np.max(counts) if y_theo is None else np.max(y_theo)
+    if y_theo is not None:
+        baseline = float(np.max(y_theo))
+    elif model is not None and getattr(model, 'bkg', None) is not None:
+        baseline = float(model.bkg)
+    else:
+        # Estima a linha de base pelo contínuo (percentil 90) para que
+        # a linha de 100% passe exatamente no meio do ruído experimental
+        baseline = float(np.percentile(counts, 90)) if len(counts) > 20 else float(np.max(counts))
+
     rel_trans = (counts / baseline) * 100.0
     errors_rel = (np.sqrt(counts) / baseline) * 100.0
 
@@ -112,6 +122,9 @@ def plot_mossbauer(velocity: np.ndarray, counts: np.ndarray, title: str,
         f"Vmax: {np.max(np.abs(velocity)):.4f} mm/s",
         f"BKG: {int(baseline):,}"
     ]
+    if folding_point is not None:
+        info_lines.append(f"PFP (Dobragem): {folding_point:.2f}")
+
     if model and model.hyperfine_distribution:
         d = model.hyperfine_distribution
         info_lines.append(f"<Bhf>: {d['bhf_avg']:.1f} +/- {d['bhf_std']:.1f} T")

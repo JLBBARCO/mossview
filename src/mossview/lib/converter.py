@@ -5,28 +5,94 @@ Engenharia reversa e substituto em Python do WCONVERT.EXE.
 """
 
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional, List, Tuple, Union
 import numpy as np
 
 
-def fold_spectrum(counts: np.ndarray, target_channels: int = 512) -> np.ndarray:
+def find_folding_point(counts: np.ndarray, target_channels: int = 512, search_window: float = 12.0) -> float:
+    """
+    Localiza o ponto de dobragem ótimo (PFP - Present Folding Point) minimizando
+    a Função de Sobreposição (Overlap Function - OF) do sistema NORMOS (WSITE/WDIST):
+    
+        OF(C0) = sum_d [ (Y(C0 - d) - Y(C0 + d))^2 / (Y(C0 - d) + Y(C0 + d)) ]
+        
+    No mínimo global de OF, os dois ramos do espectro (aceleração e desaceleração)
+    coincidem perfeitamente, eliminando assimetrias instrumentais e alargamentos de pico.
+    """
+    n = len(counts)
+    nominal_c0 = target_channels - 0.5
+
+    # Se os dados forem puramente lineares ou sem variação estatística, usa o centro nominal
+    if n < 2 * target_channels or np.std(np.diff(counts, 2)) < 1e-4:
+        return float(nominal_c0)
+
+    x = np.arange(n)
+    # Janela de busca em torno do centro nominal com passo sub-canal (0.05 canais)
+    candidates = np.linspace(nominal_c0 - search_window, nominal_c0 + search_window, int(search_window * 40) + 1)
+    test_d = np.arange(1, min(int(nominal_c0) - 2, 500))
+
+    best_c0 = nominal_c0
+    min_of = float('inf')
+
+    for c0 in candidates:
+        left = np.interp(c0 - test_d, x, counts)
+        right = np.interp(c0 + test_d, x, counts)
+        sigma2 = np.maximum(left + right, 1.0)
+        of = np.sum((left - right) ** 2 / sigma2)
+        if of < min_of:
+            min_of = of
+            best_c0 = c0
+
+    return float(best_c0)
+
+
+def fold_spectrum(counts: np.ndarray, target_channels: int = 512,
+                  folding_point: Optional[float] = None, auto_align: bool = True,
+                  return_branches: bool = False) -> Union[np.ndarray, Tuple[np.ndarray, np.ndarray, np.ndarray, float]]:
     """
     Executa a dobragem (folding) simétrica de um espectro Mössbauer de acionamento
-    triangular (TRIANG=.TRUE.).
-    Combina os canais de aceleração e desaceleração:
-    Folded[i] = Counts[i] + Counts[2*target_channels - 1 - i]
+    triangular (TRIANG=.TRUE.) com alinhamento preciso por Overlap Function.
+    
+    Ajusta os dados de ambos os ramos para que todas as linhas do gráfico passem
+    uma por cima da outra perfeitamente antes da soma:
+        Folded[i] = Branch1[i] + Branch2[i]
+        
+    Se return_branches for True, retorna (folded, branch1, branch2, folding_point).
+    Caso contrário, retorna apenas folded (compatibilidade retroativa).
     """
     total = len(counts)
+    nominal_c0 = target_channels - 0.5
+
     if total < 2 * target_channels:
-        # Se tiver exatamente o dobro ou mais
         half = total // 2
         c1 = counts[:half]
         c2 = counts[half:2*half][::-1]
-        return c1 + c2
+        folded = c1 + c2
+        if return_branches:
+            return folded, c1, c2, float(half - 0.5)
+        return folded
 
-    c1 = counts[:target_channels]
-    c2 = counts[target_channels:2*target_channels][::-1]
-    return c1 + c2
+    if folding_point is None:
+        if auto_align:
+            folding_point = find_folding_point(counts, target_channels=target_channels)
+        else:
+            folding_point = nominal_c0
+
+    delta = folding_point - nominal_c0
+    x = np.arange(total)
+    i = np.arange(target_channels)
+
+    # Coordenadas alinhadas sub-canal para ambos os ramos
+    x1 = i + delta
+    x2 = (2 * target_channels - 1 - i) + delta
+
+    branch1 = np.interp(x1, x, counts)
+    branch2 = np.interp(x2, x, counts)
+    folded = branch1 + branch2
+
+    if return_branches:
+        return folded, branch1, branch2, float(folding_point)
+    return folded
 
 
 def export_converted_data(output_path: Path, velocity: np.ndarray, counts: np.ndarray,

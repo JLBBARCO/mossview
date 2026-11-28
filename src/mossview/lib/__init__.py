@@ -18,6 +18,7 @@ from .mos import (
     parse_mos_file,
 )
 from .converter import (
+    find_folding_point,
     fold_spectrum,
     export_converted_data,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "extract_reference_values",
     "validate_and_filter_param_block",
     "parse_mos_file",
+    "find_folding_point",
     "fold_spectrum",
     "export_converted_data",
     "calculate_velocity_scale",

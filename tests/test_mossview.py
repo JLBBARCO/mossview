@@ -75,7 +75,23 @@ def test_fold_spectrum():
     folded = fold_spectrum(data, target_channels=512)
     assert len(folded) == 512
     # Canal i + Canal (1023 - i) = 1023
-    assert np.all(folded == 1023.0)
+    assert np.allclose(folded, 1023.0)
+
+
+def test_fold_spectrum_with_overlap_function(sample_mos_path):
+    counts, _ = parse_mos_file(sample_mos_path)
+    from mossview.lib import find_folding_point
+    pfp = find_folding_point(counts, target_channels=512)
+    assert 508.0 <= pfp <= 513.0
+
+    folded, b1, b2, detected_pfp = fold_spectrum(
+        counts, target_channels=512, return_branches=True
+    )
+    assert len(folded) == 512
+    assert len(b1) == 512
+    assert len(b2) == 512
+    assert np.isclose(detected_pfp, pfp)
+    assert np.allclose(folded, b1 + b2)
 
 
 def test_mossbauer_model():
