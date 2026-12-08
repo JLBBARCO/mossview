@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 
@@ -34,8 +34,10 @@ def version_exists_on_pypi(package: str, version: str) -> bool:
     try:
         with urlopen(f"https://pypi.org/pypi/{package}/json", timeout=15) as response:
             releases = json.load(response).get("releases", {})
-    except (HTTPError, URLError, TimeoutError):
-        return False
+    except HTTPError as error:
+        if error.code == 404:
+            return False
+        raise
     return bool(releases.get(version))
 
 
@@ -47,27 +49,6 @@ def version_exists_as_tag(version: str) -> bool:
         stderr=subprocess.DEVNULL,
     )
     return result.returncode == 0
-
-
-def increment(version: str, prerelease: bool) -> str:
-    match = PEP440_VERSION.fullmatch(version)
-    if not match:
-        raise ValueError(
-            f"Unsupported version '{version}'. Use MAJOR.MINOR.PATCH with an optional "
-            "aN, bN, or rcN suffix."
-        )
-
-    major = int(match.group("major"))
-    minor = int(match.group("minor"))
-    patch = int(match.group("patch"))
-    pre = match.group("pre")
-    pre_number = match.group("pre_number")
-
-    if prerelease:
-        if pre:
-            return f"{major}.{minor}.{patch}{pre}{int(pre_number) + 1}"
-        return f"{major}.{minor}.{patch + 1}b0"
-    return f"{major}.{minor}.{patch + 1}"
 
 
 def update_version_file(path: Path, key: str, version: str) -> None:
@@ -104,10 +85,23 @@ def main() -> None:
 
     _, versions = read_versions(version_file)
     version = versions[key]
-    if prerelease and not re.search(r"(a|b|rc)\d+$", version):
-        version = f"{version}b0"
-    while version_exists_on_pypi(package_name, version) or version_exists_as_tag(version):
-        version = increment(version, prerelease)
+    if prerelease:
+        version = re.sub(
+            r"-beta(\d*)$",
+            lambda match: f"b{match.group(1) or '0'}",
+            version,
+        )
+        if not re.search(r"(a|b|rc)\d+$", version):
+            version = f"{version}b0"
+    if not PEP440_VERSION.fullmatch(version):
+        raise ValueError(
+            f"Invalid version '{version}'. Update {version_file} ({key}=...) to a valid version."
+        )
+    if version_exists_on_pypi(package_name, version) or version_exists_as_tag(version):
+        raise ValueError(
+            f"Version '{version}' already exists on PyPI or as a Git tag. "
+            f"Update {version_file} ({key}=...) to a valid, unused version before retrying."
+        )
 
     update_version_file(version_file, key, version)
     update_pyproject(pyproject, version)

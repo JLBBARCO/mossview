@@ -4,17 +4,13 @@ on:
     workflow_run:
         workflows: ["Automated Release"]
         types: [completed]
-    workflow_dispatch:
 
 jobs:
     pypi-publish:
         name: Upload release to PyPI
         if: >-
-            github.event_name == 'workflow_dispatch' ||
-            (
-                github.event.workflow_run.conclusion == 'success' &&
-                contains(fromJSON('["main", "beta"]'), github.event.workflow_run.head_branch)
-            )
+            github.event.workflow_run.conclusion == 'success' &&
+            contains(fromJSON('["main", "beta"]'), github.event.workflow_run.head_branch)
         runs-on: ubuntu-latest
         permissions:
             id-token: write
@@ -24,7 +20,7 @@ jobs:
             - name: Checkout release commit
               uses: actions/checkout@v4
               with:
-                  ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.event.workflow_run.head_branch }}
+                  ref: ${{ github.event.workflow_run.head_branch }}
                   fetch-depth: 0
                   sparse-checkout-cone-mode: false
                   sparse-checkout: |

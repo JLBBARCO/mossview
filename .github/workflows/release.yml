@@ -5,8 +5,14 @@ on:
     branches:
       - main
       - beta
-    paths-ignore:
-      - "legado/**"
+    paths:
+      - "version.txt"
+      - "src/mossview/build.sh"
+      - "src/mossview/build.bat"
+      - "src/mossview/cli.py"
+      - "src/mossview/gui.py"
+      - "src/mossview/lib/**"
+      - ".github/workflows/**"
 
 jobs:
   prepare:
