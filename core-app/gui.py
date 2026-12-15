@@ -973,7 +973,6 @@ class MossViewGUI(BaseAppWindow):
         """Registra Ctrl+Tab e Ctrl+Shift+Tab para alternar abas."""
         widget.bind("<Control-Tab>", lambda e: self._cycle_tab(1))
         widget.bind("<Control-Shift-Tab>", lambda e: self._cycle_tab(-1))
-        widget.bind("<Control-ISO_Left_Tab>", lambda e: self._cycle_tab(-1))
 
     def _cycle_tab(self, step: int) -> str:
         """Alterna entre as abas na ordem (step=1 avança, step=-1 retrocede)."""
