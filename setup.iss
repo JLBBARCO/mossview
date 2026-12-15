@@ -3,7 +3,7 @@
 
 #define MyAppName "MossView"
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.2"
+#define MyAppVersion 1.0.2
 #endif
 #define MyAppPublisher "MossView"
 #define MyAppExeName "MossView.exe"

@@ -9,6 +9,7 @@ python -m PyInstaller ^
   --clean ^
   --onefile ^
   --windowed ^
+  --paths "%SCRIPT_DIR%." ^
   --name "%MOSSVIEW_OUTPUT_NAME%" ^
   --paths "%SCRIPT_DIR%." ^
   --icon "%SCRIPT_DIR%assets\icon\mossview-logo.ico" ^

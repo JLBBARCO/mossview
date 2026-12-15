@@ -98,10 +98,12 @@ jobs:
         env:
           MOSSVIEW_VERSION: ${{ needs.validate-version.outputs.version }}
         run: |
-          choco install innosetup --yes --no-progress
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+          }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
-          $versionDefine = "/DMyAppVersion=`"$env:MOSSVIEW_VERSION`""
+          $versionDefine = "/DMyAppVersion=$env:MOSSVIEW_VERSION"
           & $iscc $versionDefine setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
