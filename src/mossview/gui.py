@@ -1,51 +1,39 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-MossView GUI - Interface Gráfica Interativa para Análise, Simulação e Visualização Mössbauer.
-Compatível com NORMOS DOS (MBPLOT, READMCS, WCONVERT, WDIST, WSITE, WSIMDATA, P).
-Funcionalidade completa de arrastar e soltar (Drag and Drop) e seleção nativa compatível
-com Windows, Linux e macOS.
+MossView GUI - Interface Gráfica Interativa para Análise e Visualização Mössbauer.
+Compatível com NORMOS DOS (WDIST/MBPLOT) usando núcleo puro-Python.
 """
 
 import sys
-import os
 from pathlib import Path
-from typing import Optional, List
-import numpy as np
+from typing import Optional
 
 # Suporte a execução direta do script (ex: python src/mossview/gui.py)
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from mossview.lib import (
-        resolve_file_path,
-        locate_associated_files,
-        parse_job_file,
-        validate_and_filter_param_block,
-        parse_mos_file,
-        fold_spectrum,
-        export_converted_data,
-        calculate_velocity_scale,
-        MossbauerModel,
-        plot_mossbauer,
-        load_and_process_spectrum,
-        open_file_dialog_native,
+        ProcessedSpectrum,
+        analyze_and_process,
+        format_res_report,
+        open_files_dialog_native,
         open_in_system_file_manager,
+        open_single_file_dialog_native,
+        pair_mos_and_job,
+        plot_spectrum,
+        save_text_with_fallback,
     )
 else:
     from .lib import (
-        resolve_file_path,
-        locate_associated_files,
-        parse_job_file,
-        validate_and_filter_param_block,
-        parse_mos_file,
-        fold_spectrum,
-        export_converted_data,
-        calculate_velocity_scale,
-        MossbauerModel,
-        plot_mossbauer,
-        load_and_process_spectrum,
-        open_file_dialog_native,
+        ProcessedSpectrum,
+        analyze_and_process,
+        format_res_report,
+        open_files_dialog_native,
         open_in_system_file_manager,
+        open_single_file_dialog_native,
+        pair_mos_and_job,
+        plot_spectrum,
+        save_text_with_fallback,
     )
 
 import tkinter as tk
@@ -199,11 +187,10 @@ else:
 class MossViewGUI(BaseAppWindow):
     """
     Janela Principal do MossView GUI.
-    Oferece área de soltar arquivos (Drag & Drop), botão de seleção cross-platform,
-    visualização integrada de espectros Mössbauer com Matplotlib e ferramentas analíticas.
+    Preserva o layout CustomTkinter e exige seleção explícita de .MOS e .JOB.
     """
 
-    def __init__(self, initial_file: Optional[str] = None):
+    def __init__(self, initial_mos: Optional[str] = None, initial_job: Optional[str] = None):
         super().__init__()
 
         self.title("MossView - Espectroscopia Mössbauer")
@@ -220,8 +207,10 @@ class MossViewGUI(BaseAppWindow):
             ctk.set_default_color_theme("blue")
 
         # Estado da Aplicação
-        self.current_file_path: Optional[Path] = None
-        self.spectrum_data: Optional[dict] = None
+        self.mos_path: Optional[Path] = None
+        self.job_path: Optional[Path] = None
+        self.processed: Optional[ProcessedSpectrum] = None
+        self.show_corrected: bool = False
         self.fig: Optional[plt.Figure] = None
         self.canvas: Optional[FigureCanvasTkAgg] = None
         self.toolbar: Optional[NavigationToolbar2Tk] = None
@@ -229,9 +218,9 @@ class MossViewGUI(BaseAppWindow):
         # Constrói a interface
         self._build_layout()
 
-        # Carrega arquivo inicial se fornecido
-        if initial_file:
-            self.load_file(initial_file)
+        # Carrega arquivos iniciais apenas se ambos forem explicitamente fornecidos
+        if initial_mos and initial_job:
+            self.load_files(Path(initial_mos), Path(initial_job))
 
     def _load_brand_images(self):
         """Carrega o PNG da marca para uso no cabeçalho e no ícone da janela."""
@@ -335,53 +324,46 @@ class MossViewGUI(BaseAppWindow):
         )
         self.drop_frame.pack(fill="x", padx=8, pady=(8, 12), ipady=12)
 
-        # Ícone / Símbolo
         self.drop_icon = ctk.CTkLabel(
             self.drop_frame, text="📥", font=ctk.CTkFont(size=36)
         )
         self.drop_icon.pack(pady=(8, 2))
 
-        # Texto Principal
         self.drop_title = ctk.CTkLabel(
             self.drop_frame,
-            text="Arraste o arquivo aqui",
+            text="Arraste os arquivos aqui",
             font=ctk.CTkFont(size=15, weight="bold"),
         )
         self.drop_title.pack(pady=2)
 
-        # Texto Secundário
         self.drop_sub = ctk.CTkLabel(
             self.drop_frame,
-            text="Formatos: .JOB, .MOS, .MCS\nou clique para navegar no Explorador",
+            text="Selecione .MOS e .JOB juntos\nou clique para navegar no Explorador",
             font=ctk.CTkFont(size=12),
             text_color="gray60",
             justify="center",
         )
         self.drop_sub.pack(pady=2)
 
-        # Botão explícito de seleção de arquivo
         self.btn_select = ctk.CTkButton(
             self.drop_frame,
-            text="🔍 Selecionar Arquivo",
-            command=self.browse_file,
-            width=160,
+            text="🔍 Selecionar .MOS e .JOB",
+            command=self.browse_files,
+            width=180,
             height=32,
         )
         self.btn_select.pack(pady=(8, 6))
 
-        # Torna toda a área clicável para abrir o Explorador de Arquivos (Windows, Linux, macOS)
         for widget in (self.drop_frame, self.drop_icon, self.drop_title, self.drop_sub):
-            widget.bind("<Button-1>", lambda e: self.browse_file())
+            widget.bind("<Button-1>", lambda e: self.browse_files())
             try:
                 widget.configure(cursor="hand2")
             except Exception:
                 pass
 
-        # Efeito visual de hover
         self.drop_frame.bind("<Enter>", self._on_drop_hover_enter)
         self.drop_frame.bind("<Leave>", self._on_drop_hover_leave)
 
-        # Registro de Drag and Drop
         if HAS_DND:
             self._register_dnd(self)
             self._register_dnd(self.drop_frame)
@@ -409,38 +391,65 @@ class MossViewGUI(BaseAppWindow):
         except Exception:
             pass
 
+    def _complete_pair_or_abort(self, paths: list[Path]) -> Optional[tuple[Path, Path]]:
+        """Garante seleção explícita de .MOS e .JOB; pede o complementar se faltar um."""
+        mos_p, job_p = pair_mos_and_job(paths)
+        if mos_p is None and job_p is None:
+            messagebox.showwarning(
+                "Seleção Inválida",
+                "Selecione arquivos com extensão .MOS e .JOB.",
+            )
+            return None
+
+        if mos_p is not None and job_p is None:
+            job_p = open_single_file_dialog_native(
+                title="Selecionar arquivo complementar .JOB",
+                filetypes=[("Controle NORMOS (*.job)", "*.job *.JOB"), ("Todos (*.*)", "*.*")],
+                initial_dir=mos_p.parent,
+            )
+            if job_p is None:
+                self._log("[AVISO] Seleção do arquivo .JOB complementar cancelada.")
+                return None
+
+        if job_p is not None and mos_p is None:
+            mos_p = open_single_file_dialog_native(
+                title="Selecionar arquivo complementar .MOS",
+                filetypes=[
+                    ("Dados Mössbauer (*.mos;*.mcs)", "*.mos *.MOS *.mcs *.MCS"),
+                    ("Todos (*.*)", "*.*"),
+                ],
+                initial_dir=job_p.parent,
+            )
+            if mos_p is None:
+                self._log("[AVISO] Seleção do arquivo .MOS complementar cancelada.")
+                return None
+
+        return mos_p, job_p  # type: ignore[return-value]
+
     def _on_dnd_drop(self, event):
-        """Captura arquivo arrastado para dentro da janela e o processa."""
+        """Captura arquivos arrastados e solicita o complementar caso falte um."""
         try:
             raw_data = event.data
             if not raw_data:
                 return
-
-            # Utiliza splitlist do Tkinter para tratar caminhos com espaços
-            files = self.tk.splitlist(raw_data)
-            if files:
-                first_file = files[0].strip()
-                if first_file:
-                    self.load_file(first_file)
+            files = [Path(f.strip()) for f in self.tk.splitlist(raw_data) if f.strip()]
+            pair = self._complete_pair_or_abort(files)
+            if pair:
+                self.load_files(pair[0], pair[1])
         except Exception as e:
             messagebox.showerror(
                 "Erro de Leitura", f"Falha ao processar arquivo arrastado:\n{e}"
             )
 
-    def browse_file(self):
-        """
-        Abre o Explorador de Arquivos nativo do sistema operacional.
-        100% compatível com Windows (Explorer), Linux (GTK/KDE) e macOS (Finder).
-        """
-        initial_dir = (
-            self.current_file_path.parent if self.current_file_path else Path.cwd()
-        )
-        selected = open_file_dialog_native(
-            title="Selecionar Arquivo Mössbauer (.JOB, .MOS, .MCS)",
-            initial_dir=initial_dir,
-        )
-        if selected:
-            self.load_file(str(selected))
+    def browse_files(self):
+        """Abre seletor múltiplo nativo; se só um arquivo for escolhido, pede o complementar."""
+        initial_dir = self.mos_path.parent if self.mos_path else Path.cwd()
+        selected = open_files_dialog_native(initial_dir=initial_dir)
+        if not selected:
+            return
+        pair = self._complete_pair_or_abort(selected)
+        if pair:
+            self.load_files(pair[0], pair[1])
 
     def _build_file_info_card(self):
         """Card informativo com os metadados do arquivo carregado."""
@@ -476,7 +485,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.lbl_stats = ctk.CTkLabel(
             self.info_card,
-            text="Canais: - | VMAX: - | BKG: - | Chi²: -",
+            text="Canais: - | VMAX: - | BKG: - | PFP: -",
             font=ctk.CTkFont(size=11),
             text_color="gray60",
             anchor="w",
@@ -496,17 +505,16 @@ class MossViewGUI(BaseAppWindow):
         )
         actions_title.pack(anchor="w", padx=10, pady=(8, 6))
 
-        # Checkbox Folding
+        # Checkbox Exibir Corrigido/Dobrado
         self.chk_fold_var = tk.BooleanVar(value=False)
         self.chk_fold = ctk.CTkCheckBox(
             self.actions_frame,
-            text="Dobragem Simétrica (Folding)",
+            text="Exibir Espectro Corrigido/Dobrado",
             variable=self.chk_fold_var,
             command=self._on_folding_toggle,
         )
         self.chk_fold.pack(anchor="w", padx=10, pady=4)
 
-        # Botão: Visualizar Espectro (MBPLOT)
         self.btn_plot = ctk.CTkButton(
             self.actions_frame,
             text="📈 Atualizar Gráfico (MBPLOT)",
@@ -516,7 +524,6 @@ class MossViewGUI(BaseAppWindow):
         )
         self.btn_plot.pack(fill="x", padx=10, pady=4)
 
-        # Botão: Abrir Pop-out em Janela Externa
         self.btn_popout = ctk.CTkButton(
             self.actions_frame,
             text="🖥️ Abrir em Janela Separada",
@@ -526,55 +533,32 @@ class MossViewGUI(BaseAppWindow):
         )
         self.btn_popout.pack(fill="x", padx=10, pady=4)
 
-        # Botão: Inspecionar Detector (READMCS)
         self.btn_readmcs = ctk.CTkButton(
             self.actions_frame,
             text="🔍 Inspecionar Detector (READMCS)",
-            command=self.show_readmcs_dialog,
+            command=self.show_details_tab,
             fg_color="#2b6cb0",
             hover_color="#1c4775",
         )
         self.btn_readmcs.pack(fill="x", padx=10, pady=4)
 
-        # Botão: Resumo Físico (WSITE / WDIST)
         self.btn_info = ctk.CTkButton(
             self.actions_frame,
             text="⚛️ Parâmetros Físicos (WSITE/WDIST)",
-            command=self.show_physics_info,
+            command=self.show_details_tab,
             fg_color="#2b6cb0",
             hover_color="#1c4775",
         )
         self.btn_info.pack(fill="x", padx=10, pady=4)
 
-        # Botão: Converter e Exportar (WCONVERT)
         self.btn_export = ctk.CTkButton(
             self.actions_frame,
-            text="💾 Exportar Dados (WCONVERT)",
-            command=self.export_data_dialog,
+            text="💾 Exportar Relatório .RES",
+            command=self.export_res_dialog,
             fg_color="#2f855a",
             hover_color="#22543d",
         )
-        self.btn_export.pack(fill="x", padx=10, pady=4)
-
-        # Botão: Simulação Teórica (WSIMDATA)
-        self.btn_sim = ctk.CTkButton(
-            self.actions_frame,
-            text="📊 Simular Espectro (WSIMDATA)",
-            command=self.run_simulation_dialog,
-            fg_color="#6b46c1",
-            hover_color="#44337a",
-        )
-        self.btn_sim.pack(fill="x", padx=10, pady=4)
-
-        # Botão: Validar &PARAM
-        self.btn_validate = ctk.CTkButton(
-            self.actions_frame,
-            text="🛠️ Validar e Corrigir &PARAM",
-            command=self.validate_param_dialog,
-            fg_color="#c53030",
-            hover_color="#9b2c2c",
-        )
-        self.btn_validate.pack(fill="x", padx=10, pady=(4, 10))
+        self.btn_export.pack(fill="x", padx=10, pady=(4, 10))
 
     def _build_right_tabview(self):
         """Monta o painel de abas para exibição do gráfico, dados técnicos e logs."""
@@ -585,29 +569,26 @@ class MossViewGUI(BaseAppWindow):
         self.tab_params = self.tabview.add("📋 Detalhes & Metadados")
         self.tab_log = self.tabview.add("📝 Logs & Diagnóstico")
 
-        # Configura a aba do gráfico
         self.plot_container = ctk.CTkFrame(self.tab_plot, fg_color="transparent")
         self.plot_container.pack(fill="both", expand=True)
 
         self.placeholder_label = ctk.CTkLabel(
             self.plot_container,
-            text="Arraste um arquivo .JOB ou .MOS para a caixa à esquerda,\nou clique para selecionar no Explorador de Arquivos.",
+            text="Arraste os arquivos .MOS e .JOB para a caixa à esquerda,\nou clique para selecionar no Explorador de Arquivos.",
             font=ctk.CTkFont(size=14, slant="italic"),
             text_color="gray60",
         )
         self.placeholder_label.pack(expand=True)
 
-        # Configura a aba de detalhes
         self.text_params = ctk.CTkTextbox(
             self.tab_params, font=ctk.CTkFont(family="Consolas", size=12)
         )
         self.text_params.pack(fill="both", expand=True, padx=6, pady=6)
         self.text_params.insert(
             "0.0",
-            "Carregue um arquivo para visualizar os parâmetros físicos e de aquisição.",
+            "Selecione os arquivos .MOS e .JOB para visualizar os parâmetros físicos e diagnósticos.",
         )
 
-        # Configura a aba de logs
         self.text_log = ctk.CTkTextbox(
             self.tab_log, font=ctk.CTkFont(family="Consolas", size=11)
         )
@@ -626,101 +607,121 @@ class MossViewGUI(BaseAppWindow):
         """Altera o tema visual da janela."""
         if HAS_CUSTOMTKINTER:
             ctk.set_appearance_mode(mode)
-            # Redesenha gráfico para casar com o tema se existir
-            if self.spectrum_data:
+            if self.processed:
                 self.refresh_plot()
 
-    def load_file(self, file_path_str: str):
-        """Carrega e processa completamente um arquivo .JOB ou .MOS."""
+    def load_files(self, mos_path: Path, job_path: Path):
+        """
+        Carrega .MOS e .JOB explícitos, plota imediatamente os dados brutos,
+        executa validação/correção/dobra e solicita confirmação para atualizar e exportar .res.
+        """
         try:
-            self._log(f"Carregando: {file_path_str}")
-            resolved = resolve_file_path(file_path_str)
+            self._log(f"Lendo MOS: {mos_path}")
+            self._log(f"Lendo JOB: {job_path}")
 
-            if not resolved.exists():
+            if not mos_path.exists() or not job_path.exists():
                 messagebox.showerror(
-                    "Erro", f"Arquivo não encontrado:\n{file_path_str}"
+                    "Erro", "Um ou ambos os arquivos selecionados não existem."
                 )
                 return
 
-            self.current_file_path = resolved
+            mos_text = mos_path.read_text(encoding="utf-8", errors="replace")
+            job_text = job_path.read_text(encoding="utf-8", errors="replace")
 
-            # Carrega dados do espectro através do pipeline central
-            apply_fold = self.chk_fold_var.get()
-            self.spectrum_data = load_and_process_spectrum(
-                str(resolved), fold=apply_fold
-            )
+            self.mos_path = mos_path
+            self.job_path = job_path
+            self.processed = analyze_and_process(mos_text, job_text)
 
-            # Atualiza o estado da dobragem se foi aplicada automaticamente
-            if self.spectrum_data["folding_applied"]:
-                self.chk_fold_var.set(True)
-
-            # Atualiza informações na interface
+            # 1. Exibe imediatamente o gráfico com os dados brutos importados
+            self.show_corrected = False
+            self.chk_fold_var.set(False)
             self._update_info_display()
-
-            # Renderiza gráfico embutido
             self.refresh_plot()
-
-            # Atualiza aba de detalhes
             self._update_details_tab()
 
-            self._log(f"[OK] Espectro carregado com sucesso: {resolved.name}")
-            for w in self.spectrum_data.get("warnings", []):
-                self._log(f"[AVISO] &PARAM: {w}")
+            self._log(f"[OK] Dados brutos plotados: {mos_path.name} ({len(self.processed.raw_counts)} canais)")
+            for diag in self.processed.diagnostics:
+                self._log(f"[DIAGNÓSTICO] {diag}")
+
+            # 2. Se detectar necessidade de correção/ajuste, pergunta ao usuário
+            if self.processed.needs_correction:
+                resumo = "\n".join(f"• {d}" for d in self.processed.diagnostics)
+                msg = (
+                    "Foram detectadas necessidades de correção/ajuste nos dados:\n\n"
+                    f"{resumo}\n\n"
+                    "Deseja atualizar o gráfico com o espectro corrigido/dobrado e exportar o arquivo .res?"
+                )
+                if messagebox.askyesno("Atualização e Correção NORMOS", msg):
+                    self.show_corrected = True
+                    self.chk_fold_var.set(True)
+                    self.refresh_plot()
+                    self._export_res_with_fallback()
 
         except Exception as e:
             messagebox.showerror(
-                "Erro de Processamento", f"Falha ao carregar espectro:\n{e}"
+                "Erro de Processamento", f"Falha ao processar arquivos:\n{e}"
             )
             self._log(f"[ERRO] {e}")
 
+    def _export_res_with_fallback(self):
+        """Exporta <nome-do-mos>.res na pasta do .MOS ou em Downloads se houver bloqueio."""
+        if not self.processed or not self.mos_path or not self.job_path:
+            return
+        res_filename = f"{self.mos_path.stem}.res"
+        report = format_res_report(self.processed, self.mos_path.name, self.job_path.name)
+        saved_path, used_fallback = save_text_with_fallback(
+            self.mos_path.parent, res_filename, report
+        )
+        if used_fallback:
+            self._log(f"[FALLBACK DOWNLOADS] Permissão negada na pasta original. Salvo em: {saved_path}")
+            messagebox.showinfo(
+                "Arquivo Exportado (Downloads)",
+                f"Não foi possível gravar na pasta do .MOS.\nO arquivo .res foi salvo em:\n{saved_path}",
+            )
+        else:
+            self._log(f"[OK] Arquivo .res exportado: {saved_path}")
+            messagebox.showinfo(
+                "Arquivo Exportado",
+                f"Dados corrigidos exportados com sucesso para:\n{saved_path}",
+            )
+
     def _update_info_display(self):
         """Atualiza os textos do card de informações do arquivo."""
-        if not self.spectrum_data:
+        if not self.processed or not self.mos_path or not self.job_path:
             return
 
-        resolved = self.spectrum_data["resolved_path"]
-        job_p = self.spectrum_data.get("job_path")
-        mos_p = self.spectrum_data.get("mos_path")
-
-        self.lbl_file_name.configure(text=f"📄 {resolved.name}")
-
-        pair_str = f"MOS: {mos_p.name if mos_p else 'N/A'}"
-        if job_p:
-            pair_str += f" | JOB: {job_p.name}"
-        self.lbl_pair_info.configure(text=pair_str)
-
-        counts = self.spectrum_data["counts"]
-        vmax = self.spectrum_data["vmax"]
-        bkg = self.spectrum_data["job_info"].get("bkg") or np.max(counts)
-        chi2 = self.spectrum_data["job_info"].get("chi2")
-        chi2_str = f"{chi2:.2f}" if chi2 is not None else "N/A"
-        pfp = self.spectrum_data.get("folding_point")
-        pfp_str = f" | PFP: {pfp:.2f}" if pfp is not None else ""
-
+        self.lbl_file_name.configure(text=f"📄 {self.mos_path.name}")
+        self.lbl_pair_info.configure(
+            text=f"MOS: {self.mos_path.name} | JOB: {self.job_path.name}"
+        )
+        n_ch = (
+            len(self.processed.normalized)
+            if self.show_corrected
+            else len(self.processed.raw_counts)
+        )
         stats_text = (
-            f"Canais: {len(counts)} | "
-            f"Vmax: ±{vmax:.2f} mm/s | "
-            f"BKG: {int(bkg):,} | "
-            f"Chi²: {chi2_str}"
-            f"{pfp_str}"
+            f"Canais: {n_ch} | "
+            f"Vmax: ±{abs(self.processed.job.vmax):.2f} mm/s | "
+            f"BKG: {self.processed.background:,.0f} | "
+            f"PFP: {self.processed.pfp:.2f}"
         )
         self.lbl_stats.configure(text=stats_text)
 
     def _on_folding_toggle(self):
-        """Trata o clique no checkbox de dobragem (folding)."""
-        if self.current_file_path:
-            self.load_file(str(self.current_file_path))
+        """Alterna visualização entre dados brutos e espectro corrigido/dobrado."""
+        if self.processed:
+            self.show_corrected = self.chk_fold_var.get()
+            self._update_info_display()
+            self.refresh_plot()
 
     def refresh_plot(self):
         """Renderiza ou atualiza o gráfico científico embutido na aba principal."""
-        if not self.spectrum_data:
+        if not self.processed or not self.mos_path or not self.job_path:
             return
 
         try:
-            # Oculta o placeholder
             self.placeholder_label.pack_forget()
 
-            # Remove canvas e toolbar antigos se existirem
             if self.canvas is not None:
                 self.canvas.get_tk_widget().destroy()
                 self.canvas = None
@@ -728,44 +729,35 @@ class MossViewGUI(BaseAppWindow):
                 self.toolbar.destroy()
                 self.toolbar = None
 
-            # Cria nova figura Matplotlib
-            has_residuals = self.spectrum_data.get("y_theo") is not None
-            has_distribution = (
-                self.spectrum_data.get("model") is not None
-                and self.spectrum_data["model"].hyperfine_distribution is not None
-            )
+            self.fig = plt.Figure(figsize=(9.5, 5.4), dpi=100)
 
-            # Ajusta tamanho relativo da figura
-            figsize = (9.5, 6.0) if has_residuals else (9.5, 5.2)
-            self.fig = plt.Figure(figsize=figsize, dpi=100)
+            if self.show_corrected:
+                plot_spectrum(
+                    self.processed.velocity,
+                    self.processed.normalized,
+                    title=self.processed.job.title or f"Espectro Corrigido - {self.mos_path.name}",
+                    mos_name=self.mos_path.name,
+                    job_name=self.job_path.name,
+                    is_normalized=True,
+                    pfp=self.processed.pfp,
+                    geometry_effect=self.processed.geometry_effect,
+                    background=self.processed.background,
+                    fig=self.fig,
+                )
+            else:
+                plot_spectrum(
+                    self.processed.raw_velocity,
+                    self.processed.raw_counts,
+                    title=self.processed.job.title or f"Dados Brutos - {self.mos_path.name}",
+                    mos_name=self.mos_path.name,
+                    job_name=self.job_path.name,
+                    is_normalized=False,
+                    fig=self.fig,
+                )
 
-            # Renderiza utilizando a rotina científica unificada MBPLOT
-            plot_mossbauer(
-                velocity=self.spectrum_data["velocity"],
-                counts=self.spectrum_data["counts"],
-                title=self.spectrum_data["title"],
-                job_name=(
-                    self.spectrum_data["job_path"].name
-                    if self.spectrum_data.get("job_path")
-                    else "Nenhum"
-                ),
-                mos_name=self.spectrum_data["mos_path"].name,
-                y_theo=self.spectrum_data["y_theo"],
-                subspectra=self.spectrum_data["subspectra"],
-                model=self.spectrum_data["model"],
-                show_gui=False,
-                return_fig=True,
-                fig=self.fig,
-                branch1=self.spectrum_data.get("branch1"),
-                branch2=self.spectrum_data.get("branch2"),
-                folding_point=self.spectrum_data.get("folding_point"),
-            )
-
-            # Embarca a figura no Tkinter Canvas
             self.canvas = FigureCanvasTkAgg(self.fig, master=self.plot_container)
             self.canvas.draw()
 
-            # Adiciona barra de ferramentas de navegação (Zoom, Pan, Salvar)
             self.toolbar = NavigationToolbar2Tk(self.canvas, self.plot_container)
             self.toolbar.update()
             self.canvas.get_tk_widget().pack(fill="both", expand=True)
@@ -778,305 +770,84 @@ class MossViewGUI(BaseAppWindow):
             self._log(f"[ERRO PLOT] {e}")
 
     def open_external_plot(self):
-        """Abre o espectro em uma janela independente e completa do Matplotlib."""
-        if not self.spectrum_data:
+        """Abre o espectro em uma janela independente do Matplotlib."""
+        if not self.processed or not self.mos_path or not self.job_path:
             messagebox.showinfo("Aviso", "Nenhum espectro carregado para exibir.")
             return
 
         try:
-            plot_mossbauer(
-                velocity=self.spectrum_data["velocity"],
-                counts=self.spectrum_data["counts"],
-                title=self.spectrum_data["title"],
-                job_name=(
-                    self.spectrum_data["job_path"].name
-                    if self.spectrum_data.get("job_path")
-                    else "Nenhum"
-                ),
-                mos_name=self.spectrum_data["mos_path"].name,
-                y_theo=self.spectrum_data["y_theo"],
-                subspectra=self.spectrum_data["subspectra"],
-                model=self.spectrum_data["model"],
-                show_gui=True,
-                dpi=150,
-                branch1=self.spectrum_data.get("branch1"),
-                branch2=self.spectrum_data.get("branch2"),
-                folding_point=self.spectrum_data.get("folding_point"),
-            )
+            if self.show_corrected:
+                plot_spectrum(
+                    self.processed.velocity,
+                    self.processed.normalized,
+                    title=self.processed.job.title or f"Espectro Corrigido - {self.mos_path.name}",
+                    mos_name=self.mos_path.name,
+                    job_name=self.job_path.name,
+                    is_normalized=True,
+                    pfp=self.processed.pfp,
+                    geometry_effect=self.processed.geometry_effect,
+                    background=self.processed.background,
+                    show_gui=True,
+                )
+            else:
+                plot_spectrum(
+                    self.processed.raw_velocity,
+                    self.processed.raw_counts,
+                    title=self.processed.job.title or f"Dados Brutos - {self.mos_path.name}",
+                    mos_name=self.mos_path.name,
+                    job_name=self.job_path.name,
+                    is_normalized=False,
+                    show_gui=True,
+                )
         except Exception as e:
             messagebox.showerror("Erro", f"Não foi possível abrir janela externa:\n{e}")
 
     def _update_details_tab(self):
-        """Preenche a aba de detalhes com o relatório dos parâmetros físicos e detector."""
-        if not self.spectrum_data:
+        """Preenche a aba de detalhes com o relatório dos parâmetros físicos e diagnósticos."""
+        if not self.processed or not self.mos_path or not self.job_path:
             return
 
-        info = self.spectrum_data.get("job_info", {})
-        meta = self.spectrum_data.get("meta", {})
-        counts = self.spectrum_data.get("counts", [])
-
-        lines = []
-        lines.append("=" * 70)
-        lines.append(" MOSSVIEW - RELATÓRIO TÉCNICO E METADADOS DO ESPECTRO")
-        lines.append("=" * 70)
-        lines.append(
-            f"Arquivo Principal   : {self.spectrum_data['resolved_path'].name}"
-        )
-        lines.append(
-            f"Caminho Completo    : {self.spectrum_data['resolved_path'].resolve()}"
-        )
-        lines.append(f"Arquivo .MOS        : {self.spectrum_data['mos_path'].name}")
-        if self.spectrum_data.get("job_path"):
-            lines.append(f"Arquivo .JOB        : {self.spectrum_data['job_path'].name}")
-        lines.append(f"Título              : {info.get('title') or 'N/A'}")
-        lines.append(f"VMAX (Velocidade)   : {info.get('vmax')} mm/s")
-        lines.append(f"Canais Carregados   : {len(counts)}")
-        lines.append(f"Modo Triangular     : {info.get('triang')}")
-        lines.append(f"Chi-quadrado        : {info.get('chi2') or 'N/A'}")
-
-        # Metadados MCS
-        lines.append("\n" + "-" * 70)
-        lines.append(" AQUISIÇÃO E DETECTOR (READMCS)")
-        lines.append("-" * 70)
-        if meta.get("time"):
-            t_sec = meta["time"]
-            lines.append(
-                f"Tempo de Medida     : {t_sec:.1f} s ({t_sec/3600.0:.2f} horas)"
-            )
-            if t_sec > 0:
-                lines.append(f"Taxa de Contagem    : {np.sum(counts)/t_sec:.2f} CPS")
-        if meta.get("device"):
-            lines.append(
-                f"Dispositivo MCA     : #{meta['device']} (Firmware: {meta.get('firmware')})"
-            )
-        if meta.get("mode"):
-            lines.append(f"Modo de Aquisição   : {meta['mode']}")
-
-        total_c = np.sum(counts)
-        lines.append(f"Contagens Totais    : {int(total_c):,}")
-        lines.append(f"Média / Canal       : {np.mean(counts):.1f}")
-        lines.append(f"Máxima Contagem     : {int(np.max(counts)):,}")
-        lines.append(f"Mínima Contagem     : {int(np.min(counts)):,}")
-        depth = (
-            ((np.max(counts) - np.min(counts)) / np.max(counts)) * 100.0
-            if np.max(counts) > 0
-            else 0
-        )
-        lines.append(f"Efeito de Absorção  : {depth:.2f}%")
-
-        # Sítios cristalinos
-        sites = info.get("sites", [])
-        lines.append("\n" + "-" * 70)
-        lines.append(f" SÍTIOS CRISTALINOS DISCRETOS (WSITE) : {len(sites)} sítio(s)")
-        lines.append("-" * 70)
-        for s in sites:
-            t_name = (
-                "Singleto"
-                if s["lines"] == 1
-                else "Dubleto" if s["lines"] == 2 else "Sexteto"
-            )
-            rel_str = (
-                f"{s['rel_area']:.2f}%" if s.get("rel_area") is not None else "N/A"
-            )
-            lines.append(f" Sítio #{s['index']} ({t_name}):")
-            lines.append(
-                f"   Área Subespectro  : {s['area']:.5f} mm/s (Relativa: {rel_str})"
-            )
-            lines.append(f"   Isomer Shift (IS) : {s['is']:+.5f} mm/s")
-            lines.append(f"   Quadrupole Split  : {s['qs']:+.5f} mm/s")
-            lines.append(f"   Largura (FWHM)    : {s['fwhm']:.5f} mm/s")
-            if s.get("bhf", 0) > 0:
-                lines.append(f"   Campo Hiperfino   : {s['bhf']:.2f} Tesla")
-
-        # Distribuição P(B)
-        dist = info.get("distribution")
-        if dist and dist.get("active"):
-            pct_str = (
-                f"{dist['rel_area_pct']:.2f}%"
-                if dist.get("rel_area_pct") is not None
-                else "N/A"
-            )
-            lines.append("\n" + "-" * 70)
-            lines.append(" DISTRIBUIÇÃO CONTÍNUA DE CAMPO HIPERFINO (WDIST)")
-            lines.append("-" * 70)
-            lines.append(
-                f"   Campo Médio <Bhf> : {dist['bhf_avg']:.2f} +/- {dist['bhf_std']:.2f} Tesla"
-            )
-            lines.append(
-                f"   Área da Distr.    : {dist['area']:.5f} mm/s (Relativa: {pct_str})"
-            )
-            lines.append(
-                f"   Faixa de Campo    : {dist['bhf_start']:.2f} a {dist['bhf_start'] + dist['nsb']*dist['dtb']:.2f} Tesla"
-            )
-            lines.append(
-                f"   Passos da Grade   : {dist['nsb']} passos de {dist['dtb']:.2f} Tesla"
-            )
-            lines.append(f"   IS Médio          : {dist['iso']:+.5f} mm/s")
-            lines.append(f"   QS Médio          : {dist['qua']:+.5f} mm/s")
-            lines.append(f"   Largura Intrínseca: {dist['wid']:.5f} mm/s")
-
-        lines.append("=" * 70)
+        report = format_res_report(self.processed, self.mos_path.name, self.job_path.name)
+        meta = self.processed.mos.meta
+        meta_lines = []
+        if meta:
+            meta_lines.append("-" * 78)
+            meta_lines.append(" Metadados XML do cabeçalho .MOS:")
+            for k, v in meta.items():
+                meta_lines.append(f"   {k}: {v}")
+        full_text = report + ("\n" + "\n".join(meta_lines) if meta_lines else "")
 
         self.text_params.delete("0.0", "end")
-        self.text_params.insert("0.0", "\n".join(lines))
+        self.text_params.insert("0.0", full_text)
 
-    def show_readmcs_dialog(self):
-        """Muda para a aba de detalhes e foca na seção do READMCS."""
-        if not self.spectrum_data:
-            messagebox.showinfo("Aviso", "Selecione um arquivo de dados .MOS primeiro.")
+    def show_details_tab(self):
+        """Muda para a aba de detalhes."""
+        if not self.processed:
+            messagebox.showinfo("Aviso", "Selecione os arquivos .MOS e .JOB primeiro.")
             return
         self.tabview.set("📋 Detalhes & Metadados")
 
-    def show_physics_info(self):
-        """Muda para a aba de detalhes e exibe os parâmetros físicos."""
-        if not self.spectrum_data:
-            messagebox.showinfo("Aviso", "Selecione um arquivo .JOB ou .MOS primeiro.")
-            return
-        self.tabview.set("📋 Detalhes & Metadados")
-
-    def export_data_dialog(self):
-        """Abre diálogo para exportar dados colunares (.LST, .CSV, .DAT)."""
-        if not self.spectrum_data:
+    def export_res_dialog(self):
+        """Exporta manualmente o relatório .res usando a regra de fallback."""
+        if not self.processed:
             messagebox.showinfo("Aviso", "Nenhum dado disponível para exportação.")
             return
-
-        default_name = self.spectrum_data["mos_path"].stem + ".lst"
-        filetypes = [
-            ("Arquivo de Colunas LST (*.lst)", "*.lst"),
-            ("Arquivo CSV Delimitado (*.csv)", "*.csv"),
-            ("Arquivo de Dados DAT (*.dat)", "*.dat"),
-            ("Todos os arquivos (*.*)", "*.*"),
-        ]
-
-        out_path = filedialog.asksaveasfilename(
-            parent=self,
-            title="Exportar Espectro Mössbauer Formatado (WCONVERT)",
-            initialfile=default_name,
-            filetypes=filetypes,
-        )
-
-        if not out_path:
-            return
-
-        out_p = Path(out_path)
-        fmt = out_p.suffix.lstrip(".").lower() or "lst"
-
-        try:
-            export_converted_data(
-                output_path=out_p,
-                velocity=self.spectrum_data["velocity"],
-                counts=self.spectrum_data["counts"],
-                y_theo=self.spectrum_data.get("y_theo"),
-                subspectra=self.spectrum_data.get("subspectra"),
-                metadata=self.spectrum_data.get("job_info"),
-                fmt=fmt,
-            )
-            messagebox.showinfo(
-                "Sucesso", f"Espectro exportado com sucesso para:\n{out_p}"
-            )
-            self._log(f"[OK WCONVERT] Arquivo exportado: {out_p}")
-        except Exception as e:
-            messagebox.showerror(
-                "Erro de Exportação", f"Falha ao exportar arquivo:\n{e}"
-            )
-
-    def run_simulation_dialog(self):
-        """Gera simulação sintética do espectro teórico a partir do .JOB."""
-        if not self.spectrum_data or not self.spectrum_data.get("job_path"):
-            messagebox.showinfo(
-                "Aviso", "É necessário ter um arquivo .JOB associado para simulação."
-            )
-            return
-
-        job_p = self.spectrum_data["job_path"]
-        default_name = f"{job_p.stem}_simulated.lst"
-
-        out_path = filedialog.asksaveasfilename(
-            parent=self,
-            title="Salvar Espectro Simulado (WSIMDATA)",
-            initialfile=default_name,
-            filetypes=[("Arquivo LST (*.lst)", "*.lst"), ("Todos os arquivos", "*.*")],
-        )
-
-        if not out_path:
-            return
-
-        try:
-            job_info = self.spectrum_data["job_info"]
-            vmax = job_info.get("vmax", 10.0)
-            velocity = calculate_velocity_scale(512, vmax)
-            model = MossbauerModel.from_job_info(job_info)
-            y_theo, subspectra = model.compute_spectrum(velocity)
-
-            noise = np.random.normal(0, np.sqrt(y_theo))
-            sim_counts = np.clip(y_theo + noise, a_min=0, a_max=None)
-
-            export_converted_data(
-                Path(out_path),
-                velocity,
-                sim_counts,
-                y_theo=y_theo,
-                subspectra=subspectra,
-                metadata=job_info,
-                fmt="lst",
-            )
-            messagebox.showinfo("Sucesso", f"Espectro simulado salvo em:\n{out_path}")
-            self._log(f"[OK WSIMDATA] Simulação salva em: {out_path}")
-        except Exception as e:
-            messagebox.showerror("Erro de Simulação", f"Falha ao gerar simulação:\n{e}")
-
-    def validate_param_dialog(self):
-        """Valida e corrige discrepâncias no bloco &PARAM."""
-        if not self.spectrum_data or not self.spectrum_data.get("job_path"):
-            messagebox.showinfo(
-                "Aviso", "Nenhum arquivo .JOB carregado para validação."
-            )
-            return
-
-        job_p = self.spectrum_data["job_path"]
-        try:
-            raw_content = self.spectrum_data["job_info"].get("raw_content", "")
-            _, updated_path, warnings = validate_and_filter_param_block(
-                job_p, raw_content
-            )
-
-            if warnings:
-                msg = (
-                    "Discrepâncias detectadas e corrigidas no bloco &PARAM:\n\n"
-                    + "\n".join(f"• {w}" for w in warnings)
-                )
-                msg += f"\n\nArquivo atualizado salvo em:\n{updated_path.name}"
-                messagebox.showwarning("Validação &PARAM", msg)
-                self._log(f"[AVISO] Inconsistências corrigidas: {updated_path}")
-                # Recarrega o arquivo atualizado
-                self.load_file(str(updated_path))
-            else:
-                messagebox.showinfo(
-                    "Validação &PARAM",
-                    "Bloco &PARAM validado com sucesso!\nNenhuma discrepância encontrada.",
-                )
-                self._log(
-                    "[OK] Bloco &PARAM validado. Nenhuma discrepância encontrada."
-                )
-        except Exception as e:
-            messagebox.showerror("Erro de Validação", f"Falha ao validar &PARAM:\n{e}")
+        self._export_res_with_fallback()
 
     def open_current_in_explorer(self):
         """Abre o arquivo atual no gerenciador de arquivos nativo do SO."""
-        target = self.current_file_path or Path.cwd()
+        target = self.mos_path or Path.cwd()
         open_in_system_file_manager(target)
         self._log(f"Abrindo pasta no gerenciador de arquivos: {target}")
 
 
-def main(initial_file: Optional[str] = None):
+def main(initial_mos: Optional[str] = None, initial_job: Optional[str] = None):
     """Ponto de entrada da interface gráfica MossView."""
-    target = None
-    if initial_file:
-        target = initial_file
-    elif len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
-        target = sys.argv[1]
+    if not initial_mos and not initial_job and len(sys.argv) >= 3:
+        initial_mos = sys.argv[1]
+        initial_job = sys.argv[2]
 
-    app = MossViewGUI(initial_file=target)
+    app = MossViewGUI(initial_mos=initial_mos, initial_job=initial_job)
     app.mainloop()
 
 

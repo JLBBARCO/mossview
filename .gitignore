@@ -31,3 +31,4 @@ node_modules/
 # AI agents
 agents/
 .agents/
+ai-resume.md
