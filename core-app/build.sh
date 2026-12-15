@@ -9,6 +9,7 @@ python -m PyInstaller \
   --clean \
   --onefile \
   --windowed \
+  --paths "$SCRIPT_DIR" \
   --name "$OUTPUT_NAME" \
   --add-data "$SCRIPT_DIR/assets:assets" \
   "$SCRIPT_DIR/gui.py"
