@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-OUTPUT_NAME="${MOSSVIEW_OUTPUT_NAME:-MossView-linux}"
+OUTPUT_NAME="${MOSSVIEW_OUTPUT_NAME:-MossView-Portable-Linux}"
 
 python -m PyInstaller \
   --noconfirm \

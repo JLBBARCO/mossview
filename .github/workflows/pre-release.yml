@@ -1,0 +1,135 @@
+name: Automated Pre-release
+
+on:
+  push:
+    branches:
+      - beta
+
+jobs:
+  validate-version:
+    name: Validate pre-release version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check pre-release version
+        id: version
+        env:
+          VERSION_KEY: pre-release
+        run: |
+          version=$(python - <<'PY'
+          import os
+          from pathlib import Path
+
+          key = f"{os.environ['VERSION_KEY']}="
+          versions = [
+              line[len(key):].strip()
+              for line in Path("version.txt").read_text(encoding="utf-8").splitlines()
+              if line.startswith(key)
+          ]
+          if len(versions) != 1 or not versions[0] or any(c.isspace() for c in versions[0]):
+              raise SystemExit(f"version.txt must contain exactly one non-empty {key} value")
+          print(versions[0])
+          PY
+          )
+          tag="v$version"
+          if ! refs="$(git ls-remote --tags --refs origin "refs/tags/$tag")"; then
+            echo "::error::Could not check whether tag $tag already exists."
+            exit 1
+          fi
+          if [[ -n "$refs" ]]; then
+            echo "::error::Version $version already exists. Update pre-release= in version.txt and push again."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.os }}
+    needs: validate-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: mossview-portable-linux
+            asset: MossView-Portable-Linux
+            script: bash core-app/build.sh
+          - os: windows-latest
+            artifact: mossview-portable-windows
+            asset: MossView-Portable-Windows.exe
+            script: .\core-app\build.bat
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . pyinstaller
+
+      - name: Build executable
+        shell: ${{ runner.os == 'Windows' && 'cmd' || 'bash' }}
+        env:
+          MOSSVIEW_OUTPUT_NAME: ${{ matrix.asset }}
+        run: ${{ matrix.script }}
+
+      - name: Compile Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MOSSVIEW_VERSION: ${{ needs.validate-version.outputs.version }}
+        run: |
+          choco install innosetup --yes --no-progress
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          $versionDefine = "/DMyAppVersion=`"$env:MOSSVIEW_VERSION`""
+          & $iscc $versionDefine setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload portable executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+      - name: Upload Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mossview-installer-windows
+          path: dist/installer/MossView-Setup-*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub pre-release
+    needs:
+      - validate-version
+      - build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download compiled executables
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate-version.outputs.version }}
+        run: gh release create "v$VERSION" dist/* --title "MossView $VERSION" --generate-notes --prerelease
