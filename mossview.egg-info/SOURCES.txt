@@ -1,0 +1,12 @@
+LICENSE
+MANIFEST.in
+README.md
+pyproject.toml
+src/mossview.egg-info/PKG-INFO
+src/mossview.egg-info/SOURCES.txt
+src/mossview.egg-info/dependency_links.txt
+src/mossview.egg-info/entry_points.txt
+src/mossview.egg-info/requires.txt
+src/mossview.egg-info/top_level.txt
+tests/test_mossview.py
+tests/test_prepare_release.py

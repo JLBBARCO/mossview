@@ -13,9 +13,12 @@ from mossview.cli import main as cli_main
 from mossview.lib import (
     analyze_and_process,
     corrigir_e_processar_espectro,
+    find_matching_plt,
     linear_resample,
     parse_job,
     parse_mos,
+    parse_plt,
+    plot_spectrum,
     save_text_with_fallback,
 )
 
@@ -124,3 +127,89 @@ def test_cli_end_to_end(tmp_path):
     assert (tmp_path / "b025a-26.png").exists()
     assert (tmp_path / "b025a-26.res").exists()
     assert (tmp_path / "b025a-26-correctly.png").exists()
+
+
+def test_parse_plt_and_full_plot(tmp_path):
+    executables = Path("legado/executables")
+    plt_text = (executables / "B025ADI.PLT").read_text(encoding="utf-8", errors="replace")
+    plt_data = parse_plt(plt_text, np_count=512)
+
+    assert plt_data.from_file is True
+    assert len(plt_data.velocity) == 512
+    assert len(plt_data.experimental) == 512
+    assert len(plt_data.theoretical) == 512
+    assert len(plt_data.sub_dist) == 512
+    assert len(plt_data.sub_crys) == 512
+    assert len(plt_data.bhf) == 38
+    assert len(plt_data.p_bhf) == 38
+    assert plt_data.bhf[0] == pytest.approx(9.0)
+    assert plt_data.bhf[-1] == pytest.approx(42.3)
+
+    out_png = tmp_path / "full_plt.png"
+    fig = plot_spectrum(
+        plt_data.velocity,
+        plt_data.experimental,
+        title="Teste PLT Completo",
+        mos_name="b025a-26.mos",
+        job_name="b025adi.job",
+        is_normalized=True,
+        plt_data=plt_data,
+        output_path=out_png,
+    )
+    assert out_png.exists()
+    assert len(fig.axes) == 2  # Eixo principal + inset P(B)
+
+
+def test_calculated_fit_without_plt(tmp_path):
+    executables = Path("legado/executables")
+    job_text = (executables / "b025adi.job").read_text(encoding="utf-8", errors="replace")
+    mos_text = (executables / "b025a-26.mos").read_text(encoding="utf-8", errors="replace")
+
+    res = analyze_and_process(mos_text, job_text)
+    assert res.plt_data is not None
+    assert res.plt_data.from_file is False
+    assert len(res.plt_data.theoretical) == 512
+    assert len(res.plt_data.sub_dist) == 512
+    assert len(res.plt_data.sub_crys) == 512
+    assert len(res.plt_data.residual) == 512
+    assert len(res.plt_data.bhf) == 38
+    assert len(res.plt_data.p_bhf) == 38
+    assert max(res.plt_data.p_bhf) > 0.0
+
+    out_png = tmp_path / "calc_fit.png"
+    fig = plot_spectrum(
+        res.velocity,
+        res.normalized,
+        title="Ajuste Python",
+        mos_name="b025a-26.mos",
+        job_name="b025adi.job",
+        is_normalized=True,
+        plt_data=res.plt_data,
+        output_path=out_png,
+    )
+    assert out_png.exists()
+    assert len(fig.axes) == 2
+
+
+def test_protected_install_dir_redirects_to_downloads(tmp_path, monkeypatch):
+    install_dir = tmp_path / "Program Files" / "MossView"
+    install_dir.mkdir(parents=True)
+    fake_exe = install_dir / "mossview.exe"
+    fake_exe.write_text("", encoding="utf-8")
+
+    downloads = tmp_path / "Downloads"
+    monkeypatch.setattr("mossview.lib.io_utils.get_downloads_dir", lambda: downloads)
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(fake_exe))
+
+    saved_path, used_fb = save_text_with_fallback(install_dir, "saida.res", "ok")
+    assert used_fb is True
+    assert saved_path == downloads / "saida.res"
+    assert not (install_dir / "saida.res").exists()
+
+
+def test_find_matching_plt():
+    executables = Path("legado/executables")
+    found = find_matching_plt(executables / "b025a-26.mos", executables / "b025adi.job")
+    assert found is not None
+    assert found.name.upper() == "B025ADI.PLT"

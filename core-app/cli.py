@@ -14,6 +14,7 @@ if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from mossview.lib import (
         analyze_and_process,
+        find_matching_plt,
         format_res_report,
         pair_mos_and_job,
         plot_spectrum,
@@ -23,6 +24,7 @@ if __package__ is None or __package__ == "":
 else:
     from .lib import (
         analyze_and_process,
+        find_matching_plt,
         format_res_report,
         pair_mos_and_job,
         plot_spectrum,
@@ -49,8 +51,10 @@ def run_cli(mos_path: Path, job_path: Path, *, dpi: int = 150) -> int:
 
     mos_text = mos_path.read_text(encoding="utf-8", errors="replace")
     job_text = job_path.read_text(encoding="utf-8", errors="replace")
+    plt_path = find_matching_plt(mos_path, job_path)
+    plt_text = plt_path.read_text(encoding="utf-8", errors="replace") if plt_path else None
 
-    result = analyze_and_process(mos_text, job_text)
+    result = analyze_and_process(mos_text, job_text, plt_text=plt_text)
     out_dir = mos_path.parent
     stem = mos_path.stem
 
@@ -98,6 +102,7 @@ def run_cli(mos_path: Path, job_path: Path, *, dpi: int = 150) -> int:
                 pfp=result.pfp,
                 geometry_effect=result.geometry_effect,
                 background=result.background,
+                plt_data=result.plt_data,
                 output_path=p,
                 show_gui=False,
                 dpi=dpi,

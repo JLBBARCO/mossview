@@ -9,13 +9,16 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-# Suporte a execução direta do script (ex: python src/mossview/gui.py)
+# Suporte a execução direta do script (ex: python core-app/gui.py)
 if __package__ is None or __package__ == "":
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from mossview.lib import (
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from lib import (
         ProcessedSpectrum,
         analyze_and_process,
+        find_matching_plt,
         format_res_report,
+        get_downloads_dir,
+        is_protected_install_dir,
         open_files_dialog_native,
         open_in_system_file_manager,
         open_single_file_dialog_native,
@@ -27,7 +30,10 @@ else:
     from .lib import (
         ProcessedSpectrum,
         analyze_and_process,
+        find_matching_plt,
         format_res_report,
+        get_downloads_dir,
+        is_protected_install_dir,
         open_files_dialog_native,
         open_in_system_file_manager,
         open_single_file_dialog_native,
@@ -119,6 +125,9 @@ except ImportError:
                 self._tabs[self._active_tab].pack_forget()
             self._active_tab = name
             self._tabs[name].pack(fill="both", expand=True)
+
+        def get(self):
+            return self._active_tab
 
     class _TkCompat:
         CTk = tk.Tk
@@ -214,9 +223,14 @@ class MossViewGUI(BaseAppWindow):
         self.fig: Optional[plt.Figure] = None
         self.canvas: Optional[FigureCanvasTkAgg] = None
         self.toolbar: Optional[NavigationToolbar2Tk] = None
+        self._job_original_text: str = ""
+        self._job_dirty: bool = False
 
         # Constrói a interface
         self._build_layout()
+        self.bind("<Control-s>", self._on_ctrl_s)
+        self.bind("<Control-S>", self._on_ctrl_s)
+        self._bind_tab_shortcuts(self)
 
         # Carrega arquivos iniciais apenas se ambos forem explicitamente fornecidos
         if initial_mos and initial_job:
@@ -226,6 +240,8 @@ class MossViewGUI(BaseAppWindow):
         """Carrega o PNG da marca para uso no cabeçalho e no ícone da janela."""
         try:
             logo_path = Path(__file__).parent / "assets" / "icon" / "mossview-logo.png"
+            if not logo_path.exists() and hasattr(sys, "_MEIPASS"):
+                logo_path = Path(sys._MEIPASS) / "assets" / "icon" / "mossview-logo.png"
             if not logo_path.exists():
                 return
 
@@ -276,11 +292,11 @@ class MossViewGUI(BaseAppWindow):
         if HAS_CUSTOMTKINTER:
             self.theme_switch = ctk.CTkOptionMenu(
                 self.top_frame,
-                values=["Dark", "Light", "System"],
+                values=["System", "Dark", "Light"],
                 command=self._on_theme_change,
                 width=100,
             )
-            self.theme_switch.set("Dark")
+            self.theme_switch.set("System")
             self.theme_switch.pack(side="right", padx=16, pady=8)
 
         # Botão abrir no gerenciador de arquivos
@@ -443,7 +459,12 @@ class MossViewGUI(BaseAppWindow):
 
     def browse_files(self):
         """Abre seletor múltiplo nativo; se só um arquivo for escolhido, pede o complementar."""
-        initial_dir = self.mos_path.parent if self.mos_path else Path.cwd()
+        if self.mos_path:
+            initial_dir = self.mos_path.parent
+        elif is_protected_install_dir(Path.cwd()):
+            initial_dir = get_downloads_dir()
+        else:
+            initial_dir = Path.cwd()
         selected = open_files_dialog_native(initial_dir=initial_dir)
         if not selected:
             return
@@ -565,9 +586,16 @@ class MossViewGUI(BaseAppWindow):
         self.tabview = ctk.CTkTabview(self.right_panel)
         self.tabview.pack(fill="both", expand=True, padx=4, pady=4)
 
-        self.tab_plot = self.tabview.add("📈 Espectro Mössbauer")
-        self.tab_params = self.tabview.add("📋 Detalhes & Metadados")
-        self.tab_log = self.tabview.add("📝 Logs & Diagnóstico")
+        self._tab_names = (
+            "📈 Espectro Mössbauer",
+            "📋 Detalhes & Metadados",
+            "✏️ Editar .JOB",
+            "📝 Logs & Diagnóstico",
+        )
+        self.tab_plot = self.tabview.add(self._tab_names[0])
+        self.tab_params = self.tabview.add(self._tab_names[1])
+        self.tab_job = self.tabview.add(self._tab_names[2])
+        self.tab_log = self.tabview.add(self._tab_names[3])
 
         self.plot_container = ctk.CTkFrame(self.tab_plot, fg_color="transparent")
         self.plot_container.pack(fill="both", expand=True)
@@ -589,10 +617,46 @@ class MossViewGUI(BaseAppWindow):
             "Selecione os arquivos .MOS e .JOB para visualizar os parâmetros físicos e diagnósticos.",
         )
 
+        self.job_editor_header = ctk.CTkFrame(self.tab_job, fg_color="transparent")
+        self.job_editor_header.pack(fill="x", padx=6, pady=(6, 2))
+
+        self.lbl_job_status = ctk.CTkLabel(
+            self.job_editor_header,
+            text="Nenhum arquivo .JOB carregado",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="gray70",
+            anchor="w",
+        )
+        self.lbl_job_status.pack(side="left", padx=4, pady=4)
+
+        self.btn_save_job = ctk.CTkButton(
+            self.job_editor_header,
+            text="💾 Salvar .JOB (Ctrl+S)",
+            command=self.save_job_file,
+            fg_color="#2f855a",
+            hover_color="#22543d",
+            width=170,
+            height=28,
+        )
+
+        self.text_job_editor = ctk.CTkTextbox(
+            self.tab_job, font=ctk.CTkFont(family="Consolas", size=12)
+        )
+        self.text_job_editor.pack(fill="both", expand=True, padx=6, pady=(2, 6))
+        self.text_job_editor.insert(
+            "0.0",
+            "Selecione os arquivos .MOS e .JOB para editar o arquivo .JOB.",
+        )
+        self.text_job_editor.bind("<KeyRelease>", self._on_job_text_changed)
+        self.text_job_editor.bind("<Control-s>", self._on_ctrl_s)
+        self.text_job_editor.bind("<Control-S>", self._on_ctrl_s)
+
         self.text_log = ctk.CTkTextbox(
             self.tab_log, font=ctk.CTkFont(family="Consolas", size=11)
         )
         self.text_log.pack(fill="both", expand=True, padx=6, pady=6)
+        for widget in (self.text_params, self.text_job_editor, self.text_log):
+            self._bind_tab_shortcuts(widget)
         self._log("MossView GUI iniciado com sucesso.")
 
     def _log(self, message: str):
@@ -627,10 +691,16 @@ class MossViewGUI(BaseAppWindow):
 
             mos_text = mos_path.read_text(encoding="utf-8", errors="replace")
             job_text = job_path.read_text(encoding="utf-8", errors="replace")
+            plt_path = find_matching_plt(mos_path, job_path)
+            plt_text = None
+            if plt_path is not None:
+                plt_text = plt_path.read_text(encoding="utf-8", errors="replace")
+                self._log(f"Lendo PLT correspondente: {plt_path}")
 
             self.mos_path = mos_path
             self.job_path = job_path
-            self.processed = analyze_and_process(mos_text, job_text)
+            self._load_job_editor(job_text)
+            self.processed = analyze_and_process(mos_text, job_text, plt_text=plt_text)
 
             # 1. Exibe imediatamente o gráfico com os dados brutos importados
             self.show_corrected = False
@@ -742,6 +812,7 @@ class MossViewGUI(BaseAppWindow):
                     pfp=self.processed.pfp,
                     geometry_effect=self.processed.geometry_effect,
                     background=self.processed.background,
+                    plt_data=self.processed.plt_data,
                     fig=self.fig,
                 )
             else:
@@ -787,6 +858,7 @@ class MossViewGUI(BaseAppWindow):
                     pfp=self.processed.pfp,
                     geometry_effect=self.processed.geometry_effect,
                     background=self.processed.background,
+                    plt_data=self.processed.plt_data,
                     show_gui=True,
                 )
             else:
@@ -820,6 +892,97 @@ class MossViewGUI(BaseAppWindow):
         self.text_params.delete("0.0", "end")
         self.text_params.insert("0.0", full_text)
 
+    def _load_job_editor(self, job_text: str):
+        """Carrega conteúdo do .JOB no editor e limpa o indicador de modificação."""
+        normalized = job_text.replace("\r\n", "\n")
+        self._job_original_text = normalized
+        self._job_dirty = False
+        self.text_job_editor.delete("0.0", "end")
+        self.text_job_editor.insert("0.0", normalized)
+        self._refresh_job_dirty_ui()
+
+    def _refresh_job_dirty_ui(self):
+        """Atualiza indicador estilo VS Code (●) e visibilidade do botão Salvar."""
+        if not self.job_path:
+            self.lbl_job_status.configure(
+                text="Nenhum arquivo .JOB carregado", text_color="gray70"
+            )
+            self.btn_save_job.pack_forget()
+            return
+
+        if self._job_dirty:
+            self.lbl_job_status.configure(
+                text=f"📄 {self.job_path.name} ● (não salvo)",
+                text_color="#f59e0b",
+            )
+            if not self.btn_save_job.winfo_ismapped():
+                self.btn_save_job.pack(side="right", padx=4, pady=4)
+        else:
+            self.lbl_job_status.configure(
+                text=f"📄 {self.job_path.name}", text_color="gray70"
+            )
+            self.btn_save_job.pack_forget()
+
+    def _on_job_text_changed(self, event=None):
+        """Detecta alterações no editor .JOB em relação ao conteúdo salvo."""
+        if not self.job_path:
+            return
+        current = self.text_job_editor.get("0.0", "end-1c").replace("\r\n", "\n")
+        dirty = current != self._job_original_text
+        if dirty != self._job_dirty:
+            self._job_dirty = dirty
+            self._refresh_job_dirty_ui()
+
+    def _on_ctrl_s(self, event=None):
+        """Atalho Ctrl+S para salvar o .JOB quando houver alterações."""
+        if self.job_path and self._job_dirty:
+            self.save_job_file()
+            return "break"
+        return None
+
+    def save_job_file(self):
+        """Salva o .JOB editado (com fallback para Downloads) e reprocessa o espectro."""
+        if not self.job_path or not self.mos_path:
+            return
+        content = self.text_job_editor.get("0.0", "end-1c").replace("\r\n", "\n")
+        saved_path, used_fb = save_text_with_fallback(
+            self.job_path.parent, self.job_path.name, content
+        )
+        self._job_original_text = content
+        self._job_dirty = False
+        self._refresh_job_dirty_ui()
+
+        if used_fb:
+            self._log(f"[FALLBACK DOWNLOADS] .JOB salvo em: {saved_path}")
+        else:
+            self._log(f"[OK] Arquivo .JOB salvo: {saved_path}")
+
+        try:
+            mos_text = self.mos_path.read_text(encoding="utf-8", errors="replace")
+            plt_path = find_matching_plt(self.mos_path, self.job_path)
+            plt_text = plt_path.read_text(encoding="utf-8", errors="replace") if plt_path else None
+            self.processed = analyze_and_process(mos_text, content, plt_text=plt_text)
+            self._update_info_display()
+            self.refresh_plot()
+            self._update_details_tab()
+        except Exception as e:
+            messagebox.showerror("Erro ao Reprocessar", f".JOB salvo, mas falhou ao reprocessar:\n{e}")
+            self._log(f"[ERRO] {e}")
+
+    def _bind_tab_shortcuts(self, widget):
+        """Registra Ctrl+Tab e Ctrl+Shift+Tab para alternar abas."""
+        widget.bind("<Control-Tab>", lambda e: self._cycle_tab(1))
+        widget.bind("<Control-Shift-Tab>", lambda e: self._cycle_tab(-1))
+        widget.bind("<Control-ISO_Left_Tab>", lambda e: self._cycle_tab(-1))
+
+    def _cycle_tab(self, step: int) -> str:
+        """Alterna entre as abas na ordem (step=1 avança, step=-1 retrocede)."""
+        current = self.tabview.get()
+        idx = self._tab_names.index(current) if current in self._tab_names else 0
+        next_name = self._tab_names[(idx + step) % len(self._tab_names)]
+        self.tabview.set(next_name)
+        return "break"
+
     def show_details_tab(self):
         """Muda para a aba de detalhes."""
         if not self.processed:
@@ -836,7 +999,12 @@ class MossViewGUI(BaseAppWindow):
 
     def open_current_in_explorer(self):
         """Abre o arquivo atual no gerenciador de arquivos nativo do SO."""
-        target = self.mos_path or Path.cwd()
+        if self.mos_path:
+            target = self.mos_path
+        elif is_protected_install_dir(Path.cwd()):
+            target = get_downloads_dir()
+        else:
+            target = Path.cwd()
         open_in_system_file_manager(target)
         self._log(f"Abrindo pasta no gerenciador de arquivos: {target}")
 

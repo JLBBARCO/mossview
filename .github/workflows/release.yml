@@ -4,72 +4,65 @@ on:
   push:
     branches:
       - main
-      - beta
-    paths:
-      - "version.txt"
-      - "src/mossview/build.sh"
-      - "src/mossview/build.bat"
-      - "src/mossview/cli.py"
-      - "src/mossview/gui.py"
-      - "src/mossview/lib/**"
-      - ".github/workflows/**"
 
 jobs:
-  prepare:
-    name: Prepare release
+  validate-version:
+    name: Validate release version
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/legado/
 
-      - name: Prepare release version
+      - name: Check release version
         id: version
         env:
-          BRANCH_NAME: ${{ github.ref_name }}
+          VERSION_KEY: release
         run: |
-          python .github/scripts/prepare_release.py \
-            "$BRANCH_NAME" version.txt pyproject.toml
+          version=$(python - <<'PY'
+          import os
+          from pathlib import Path
 
-      - name: Commit updated version
-        run: |
-          if git diff --quiet -- version.txt pyproject.toml; then
-            echo "Version is already synchronized."
-            exit 0
+          key = f"{os.environ['VERSION_KEY']}="
+          versions = [
+              line[len(key):].strip()
+              for line in Path("version.txt").read_text(encoding="utf-8").splitlines()
+              if line.startswith(key)
+          ]
+          if len(versions) != 1 or not versions[0] or any(c.isspace() for c in versions[0]):
+              raise SystemExit(f"version.txt must contain exactly one non-empty {key} value")
+          print(versions[0])
+          PY
+          )
+          tag="v$version"
+          if ! refs="$(git ls-remote --tags --refs origin "refs/tags/$tag")"; then
+            echo "::error::Could not check whether tag $tag already exists."
+            exit 1
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add version.txt pyproject.toml
-          git commit -m "chore(release): update version to ${{ steps.version.outputs.version }} [skip ci]"
-          git push
+          if [[ -n "$refs" ]]; then
+            echo "::error::Version $version already exists. Update release= in version.txt and push again."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.os }}
-    needs: prepare
+    needs: validate-version
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: mossview-linux
-            asset: MossView-linux
-            script: bash src/mossview/build.sh
+            artifact: mossview-portable-linux
+            asset: MossView-Portable-Linux
+            script: bash core-app/build.sh
           - os: windows-latest
-            artifact: mossview-windows
-            asset: MossView-windows.exe
-            script: .\src\mossview\build.bat
+            artifact: mossview-portable-windows
+            asset: MossView-Portable-Windows.exe
+            script: .\core-app\build.bat
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -91,17 +84,38 @@ jobs:
           MOSSVIEW_OUTPUT_NAME: ${{ matrix.asset }}
         run: ${{ matrix.script }}
 
-      - name: Upload executable
+      - name: Compile Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MOSSVIEW_VERSION: ${{ needs.validate-version.outputs.version }}
+        run: |
+          choco install innosetup --yes --no-progress
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          $versionDefine = "/DMyAppVersion=`"$env:MOSSVIEW_VERSION`""
+          & $iscc $versionDefine setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload portable executable
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.asset }}
           if-no-files-found: error
 
+      - name: Upload Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mossview-installer-windows
+          path: dist/installer/MossView-Setup-*.exe
+          if-no-files-found: error
+
   release:
     name: Publish GitHub release
     needs:
-      - prepare
+      - validate-version
       - build
     runs-on: ubuntu-latest
     permissions:
@@ -116,13 +130,6 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-        run: |
-          args=( "v$VERSION" dist/* --generate-notes )
-          if [ "$PRERELEASE" = "true" ]; then
-            args+=( --prerelease )
-          else
-            args+=( --latest )
-          fi
-          gh release create "${args[@]}"
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate-version.outputs.version }}
+        run: gh release create "v$VERSION" dist/* --title "MossView $VERSION" --generate-notes --latest
