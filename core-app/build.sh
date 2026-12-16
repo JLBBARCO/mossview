@@ -13,4 +13,5 @@ python -m PyInstaller \
   --name "$OUTPUT_NAME" \
   --paths "$SCRIPT_DIR" \
   --add-data "$SCRIPT_DIR/assets:assets" \
+  --add-data "$SCRIPT_DIR/locales:locales" \
   "$SCRIPT_DIR/gui.py"

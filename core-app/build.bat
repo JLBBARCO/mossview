@@ -14,6 +14,7 @@ python -m PyInstaller ^
   --paths "%SCRIPT_DIR%." ^
   --icon "%SCRIPT_DIR%assets\icon\mossview-logo.ico" ^
   --add-data "%SCRIPT_DIR%assets;assets" ^
+  --add-data "%SCRIPT_DIR%locales;locales" ^
   "%SCRIPT_DIR%gui.py"
 
 if errorlevel 1 exit /b %errorlevel%
