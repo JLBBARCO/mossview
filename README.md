@@ -49,15 +49,15 @@ This correction is a heuristic for numeric discrepancies and `ARX` values. It is
 
 ## Repository components
 
-| Path | Purpose |
-| --- | --- |
-| `src/mossview/cli.py` | Main application: file reading, association, limited validation, and plotting. |
-| `data-control/` | Local sample `.mos`, `.job`, and image files. This directory is ignored by Git. |
-| `legado/main.py` | Independent plotting simulator for damped sine waves and Lissajous curves; it is not called by the current MossView application. |
-| `legado/executables/` | Historical DOS/MBPLOT-related executables, separate from the main application. |
-| `website/` | Minimal website content; it does not provide a working viewer interface. |
-| `pyproject.toml` | Package metadata and Semantic Release configuration. |
-| `.github/workflows/` | Release and PyPI publishing automation. |
+| Path                  | Purpose                                                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `src/mossview/cli.py` | Main application: file reading, association, limited validation, and plotting.                                                   |
+| `data-control/`       | Local sample `.mos`, `.job`, and image files. This directory is ignored by Git.                                                  |
+| `legado/main.py`      | Independent plotting simulator for damped sine waves and Lissajous curves; it is not called by the current MossView application. |
+| `legado/executables/` | Historical DOS/MBPLOT-related executables, separate from the main application.                                                   |
+| `website/`            | Minimal website content; it does not provide a working viewer interface.                                                         |
+| `pyproject.toml`      | Package metadata and Semantic Release configuration.                                                                             |
+| `.github/workflows/`  | Release and PyPI publishing automation.                                                                                          |
 
 ## Website deployment
 
@@ -80,16 +80,23 @@ settings.
 
 ## Development and releases
 
-Release versions are controlled by [.github/version.txt](.github/version.txt):
+Release versions are controlled by [version.txt](version.txt):
 
 - `main` uses the `release` entry and creates a stable PyPI release.
 - `beta` uses the `pre-release` entry and creates a prerelease. If the entry has no
-  prerelease suffix, the workflow adds `b0` automatically (for example,
-  `1.0.3` becomes `1.0.3b0`).
+  prerelease suffix, the workflow adds `b0` automatically; a `-beta` suffix is
+  converted to `b0` (for example, `1.0.3` or `1.0.3-beta` becomes `1.0.3b0`).
 
-When the selected version already exists on PyPI or as a Git tag, the release
-workflow increments it automatically, updates `version.txt` and
-`pyproject.toml`, commits those changes, and publishes the new version.
+If the selected version already exists on PyPI or as a Git tag, the workflow
+stops and asks the developer to set a valid, unused version in `version.txt`.
+The compiled GUI checks its matching release channel in the background on startup;
+when an update is available, the user can open its GitHub download page. The CLI
+does not check for updates. Windows beta installers use `MossView Beta` as their
+default install folder, separate from the stable `MossView` installation.
+The workflow runs on `main` and `beta` only when `version.txt`,
+`src/mossview/build.sh`, `src/mossview/build.bat`, `src/mossview/cli.py`,
+`src/mossview/gui.py`, something under `src/mossview/lib/`, or a workflow file
+changes.
 
 ## License
 
