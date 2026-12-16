@@ -108,9 +108,9 @@ jobs:
           }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
           $isccArgs = @(
-            "--define=MyAppVersion=$env:MOSSVIEW_VERSION"
-            '--define=MyAppName=MossView Beta'
-            '--define=MyAppId=4D17AA44-2FD0-43AB-86DC-D09B56FA6215'
+            "-dMyAppVersion=$env:MOSSVIEW_VERSION"
+            '-dMyAppName=MossView Beta'
+            '-dMyAppId=4D17AA44-2FD0-43AB-86DC-D09B56FA6215'
             'setup.iss'
           )
           & $iscc @isccArgs
