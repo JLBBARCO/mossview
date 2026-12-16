@@ -83,6 +83,8 @@ jobs:
         shell: bash
         env:
           MOSSVIEW_OUTPUT_NAME: ${{ matrix.asset }}
+          MOSSVIEW_VERSION: ${{ needs.validate-version.outputs.version }}
+          MOSSVIEW_CHANNEL: release
         run: ${{ matrix.script }}
 
       - name: Build Windows executable
@@ -90,6 +92,8 @@ jobs:
         shell: cmd
         env:
           MOSSVIEW_OUTPUT_NAME: ${{ matrix.asset }}
+          MOSSVIEW_VERSION: ${{ needs.validate-version.outputs.version }}
+          MOSSVIEW_CHANNEL: release
         run: ${{ matrix.script }}
 
       - name: Compile Windows installer

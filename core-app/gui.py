@@ -6,13 +6,17 @@ Compatível com NORMOS DOS (WDIST/MBPLOT) usando núcleo puro-Python.
 """
 
 import sys
+import threading
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
 # Suporte a execução direta do script (ex: python core-app/gui.py)
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from __init__ import __version__
     from i18n import t
+    from updater import find_latest_update, load_build_info
     from lib import (
         ProcessedSpectrum,
         analyze_and_process,
@@ -28,7 +32,9 @@ if __package__ is None or __package__ == "":
         save_text_with_fallback,
     )
 else:
+    from . import __version__
     from .i18n import t
+    from .updater import find_latest_update, load_build_info
     from .lib import (
         ProcessedSpectrum,
         analyze_and_process,
@@ -233,10 +239,43 @@ class MossViewGUI(BaseAppWindow):
         self.bind("<Control-s>", self._on_ctrl_s)
         self.bind("<Control-S>", self._on_ctrl_s)
         self._bind_tab_shortcuts(self)
+        if getattr(sys, "frozen", False):
+            self.after(1500, self._check_for_updates)
 
         # Carrega arquivos iniciais apenas se ambos forem explicitamente fornecidos
         if initial_mos and initial_job:
             self.load_files(Path(initial_mos), Path(initial_job))
+
+    def _check_for_updates(self):
+        try:
+            version, beta = load_build_info(__version__)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self._log(t("log_update_check_error", error=error))
+            return
+
+        def check():
+            try:
+                update = find_latest_update(version, beta)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self.after(
+                    0,
+                    lambda error=error: self._log(
+                        t("log_update_check_error", error=error)
+                    ),
+                )
+                return
+            if update:
+                self.after(0, lambda: self._prompt_update(update))
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def _prompt_update(self, update):
+        if messagebox.askyesno(
+            t("update_available_title"),
+            t("update_available_message", version=update["version"]),
+            parent=self,
+        ):
+            webbrowser.open(update["url"])
 
     def _load_brand_images(self):
         """Carrega o PNG da marca para uso no cabeçalho e no ícone da janela."""
