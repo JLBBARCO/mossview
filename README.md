@@ -89,6 +89,10 @@ Release versions are controlled by [version.txt](version.txt):
 
 If the selected version already exists on PyPI or as a Git tag, the workflow
 stops and asks the developer to set a valid, unused version in `version.txt`.
+The compiled GUI checks its matching release channel in the background on startup;
+when an update is available, the user can open its GitHub download page. The CLI
+does not check for updates. Windows beta installers use `MossView Beta` as their
+default install folder, separate from the stable `MossView` installation.
 The workflow runs on `main` and `beta` only when `version.txt`,
 `src/mossview/build.sh`, `src/mossview/build.bat`, `src/mossview/cli.py`,
 `src/mossview/gui.py`, something under `src/mossview/lib/`, or a workflow file

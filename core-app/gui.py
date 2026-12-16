@@ -6,12 +6,17 @@ Compatível com NORMOS DOS (WDIST/MBPLOT) usando núcleo puro-Python.
 """
 
 import sys
+import threading
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
 # Suporte a execução direta do script (ex: python core-app/gui.py)
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from __init__ import __version__
+    from i18n import t
+    from updater import find_latest_update, load_build_info
     from lib import (
         ProcessedSpectrum,
         analyze_and_process,
@@ -27,6 +32,9 @@ if __package__ is None or __package__ == "":
         save_text_with_fallback,
     )
 else:
+    from . import __version__
+    from .i18n import t
+    from .updater import find_latest_update, load_build_info
     from .lib import (
         ProcessedSpectrum,
         analyze_and_process,
@@ -202,7 +210,7 @@ class MossViewGUI(BaseAppWindow):
     def __init__(self, initial_mos: Optional[str] = None, initial_job: Optional[str] = None):
         super().__init__()
 
-        self.title("MossView - Espectroscopia Mössbauer")
+        self.title(t("window_title"))
         self.geometry("1240x820")
         self.minsize(980, 680)
 
@@ -231,10 +239,43 @@ class MossViewGUI(BaseAppWindow):
         self.bind("<Control-s>", self._on_ctrl_s)
         self.bind("<Control-S>", self._on_ctrl_s)
         self._bind_tab_shortcuts(self)
+        if getattr(sys, "frozen", False):
+            self.after(1500, self._check_for_updates)
 
         # Carrega arquivos iniciais apenas se ambos forem explicitamente fornecidos
         if initial_mos and initial_job:
             self.load_files(Path(initial_mos), Path(initial_job))
+
+    def _check_for_updates(self):
+        try:
+            version, beta = load_build_info(__version__)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self._log(t("log_update_check_error", error=error))
+            return
+
+        def check():
+            try:
+                update = find_latest_update(version, beta)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self.after(
+                    0,
+                    lambda error=error: self._log(
+                        t("log_update_check_error", error=error)
+                    ),
+                )
+                return
+            if update:
+                self.after(0, lambda: self._prompt_update(update))
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def _prompt_update(self, update):
+        if messagebox.askyesno(
+            t("update_available_title"),
+            t("update_available_message", version=update["version"]),
+            parent=self,
+        ):
+            webbrowser.open(update["url"])
 
     def _load_brand_images(self):
         """Carrega o PNG da marca para uso no cabeçalho e no ícone da janela."""
@@ -273,7 +314,7 @@ class MossViewGUI(BaseAppWindow):
         # Logo / Título
         title_label = ctk.CTkLabel(
             self.top_frame,
-            text="MossView",
+            text=t("app_title"),
             image=self.logo_image,
             compound="left",
             font=ctk.CTkFont(size=20, weight="bold"),
@@ -282,7 +323,7 @@ class MossViewGUI(BaseAppWindow):
 
         subtitle_label = ctk.CTkLabel(
             self.top_frame,
-            text="| Leitura, Análise e Visualização Mössbauer (Substituto NORMOS)",
+            text=t("app_subtitle"),
             font=ctk.CTkFont(size=12, slant="italic"),
             text_color="gray70",
         )
@@ -292,17 +333,21 @@ class MossViewGUI(BaseAppWindow):
         if HAS_CUSTOMTKINTER:
             self.theme_switch = ctk.CTkOptionMenu(
                 self.top_frame,
-                values=["System", "Dark", "Light"],
+                values=[
+                    t("theme_system"),
+                    t("theme_dark"),
+                    t("theme_light"),
+                ],
                 command=self._on_theme_change,
                 width=100,
             )
-            self.theme_switch.set("System")
+            self.theme_switch.set(t("theme_system"))
             self.theme_switch.pack(side="right", padx=16, pady=8)
 
         # Botão abrir no gerenciador de arquivos
         self.btn_open_folder = ctk.CTkButton(
             self.top_frame,
-            text="📂 Abrir no Explorador",
+            text=t("open_in_explorer"),
             width=150,
             command=self.open_current_in_explorer,
         )
@@ -347,14 +392,14 @@ class MossViewGUI(BaseAppWindow):
 
         self.drop_title = ctk.CTkLabel(
             self.drop_frame,
-            text="Arraste os arquivos aqui",
+            text=t("drop_title"),
             font=ctk.CTkFont(size=15, weight="bold"),
         )
         self.drop_title.pack(pady=2)
 
         self.drop_sub = ctk.CTkLabel(
             self.drop_frame,
-            text="Selecione .MOS e .JOB juntos\nou clique para navegar no Explorador",
+            text=t("drop_instructions"),
             font=ctk.CTkFont(size=12),
             text_color="gray60",
             justify="center",
@@ -363,7 +408,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.btn_select = ctk.CTkButton(
             self.drop_frame,
-            text="🔍 Selecionar .MOS e .JOB",
+            text=t("select_mos_job"),
             command=self.browse_files,
             width=180,
             height=32,
@@ -412,32 +457,35 @@ class MossViewGUI(BaseAppWindow):
         mos_p, job_p = pair_mos_and_job(paths)
         if mos_p is None and job_p is None:
             messagebox.showwarning(
-                "Seleção Inválida",
-                "Selecione arquivos com extensão .MOS e .JOB.",
+                t("invalid_selection_title"),
+                t("invalid_selection_message"),
             )
             return None
 
         if mos_p is not None and job_p is None:
             job_p = open_single_file_dialog_native(
-                title="Selecionar arquivo complementar .JOB",
-                filetypes=[("Controle NORMOS (*.job)", "*.job *.JOB"), ("Todos (*.*)", "*.*")],
+                title=t("select_complementary_job"),
+                filetypes=[
+                    (t("filetype_normos_control"), "*.job *.JOB"),
+                    (t("filetype_all"), "*.*"),
+                ],
                 initial_dir=mos_p.parent,
             )
             if job_p is None:
-                self._log("[AVISO] Seleção do arquivo .JOB complementar cancelada.")
+                self._log(t("log_complementary_job_cancelled"))
                 return None
 
         if job_p is not None and mos_p is None:
             mos_p = open_single_file_dialog_native(
-                title="Selecionar arquivo complementar .MOS",
+                title=t("select_complementary_mos"),
                 filetypes=[
-                    ("Dados Mössbauer (*.mos;*.mcs)", "*.mos *.MOS *.mcs *.MCS"),
-                    ("Todos (*.*)", "*.*"),
+                    (t("filetype_mossbauer_data"), "*.mos *.MOS *.mcs *.MCS"),
+                    (t("filetype_all"), "*.*"),
                 ],
                 initial_dir=job_p.parent,
             )
             if mos_p is None:
-                self._log("[AVISO] Seleção do arquivo .MOS complementar cancelada.")
+                self._log(t("log_complementary_mos_cancelled"))
                 return None
 
         return mos_p, job_p  # type: ignore[return-value]
@@ -454,7 +502,7 @@ class MossViewGUI(BaseAppWindow):
                 self.load_files(pair[0], pair[1])
         except Exception as e:
             messagebox.showerror(
-                "Erro de Leitura", f"Falha ao processar arquivo arrastado:\n{e}"
+                t("error_read_title"), t("error_drop_file", error=e)
             )
 
     def browse_files(self):
@@ -479,14 +527,14 @@ class MossViewGUI(BaseAppWindow):
 
         card_title = ctk.CTkLabel(
             self.info_card,
-            text="📄 Informações do Arquivo",
+            text=t("file_info_title"),
             font=ctk.CTkFont(size=13, weight="bold"),
         )
         card_title.pack(anchor="w", padx=10, pady=(8, 4))
 
         self.lbl_file_name = ctk.CTkLabel(
             self.info_card,
-            text="Nenhum arquivo carregado",
+            text=t("no_file_loaded"),
             font=ctk.CTkFont(size=12, weight="bold"),
             text_color="gray70",
             anchor="w",
@@ -496,7 +544,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.lbl_pair_info = ctk.CTkLabel(
             self.info_card,
-            text="Par MOS/JOB: N/A",
+            text=t("file_pair_empty"),
             font=ctk.CTkFont(size=11),
             text_color="gray60",
             anchor="w",
@@ -506,7 +554,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.lbl_stats = ctk.CTkLabel(
             self.info_card,
-            text="Canais: - | VMAX: - | BKG: - | PFP: -",
+            text=t("file_stats_empty"),
             font=ctk.CTkFont(size=11),
             text_color="gray60",
             anchor="w",
@@ -521,7 +569,7 @@ class MossViewGUI(BaseAppWindow):
 
         actions_title = ctk.CTkLabel(
             self.actions_frame,
-            text="⚙️ Opções & Ações NORMOS",
+            text=t("actions_title"),
             font=ctk.CTkFont(size=13, weight="bold"),
         )
         actions_title.pack(anchor="w", padx=10, pady=(8, 6))
@@ -530,7 +578,7 @@ class MossViewGUI(BaseAppWindow):
         self.chk_fold_var = tk.BooleanVar(value=False)
         self.chk_fold = ctk.CTkCheckBox(
             self.actions_frame,
-            text="Exibir Espectro Corrigido/Dobrado",
+            text=t("show_corrected_spectrum"),
             variable=self.chk_fold_var,
             command=self._on_folding_toggle,
         )
@@ -538,7 +586,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.btn_plot = ctk.CTkButton(
             self.actions_frame,
-            text="📈 Atualizar Gráfico (MBPLOT)",
+            text=t("update_plot"),
             command=self.refresh_plot,
             fg_color="#1f77b4",
             hover_color="#185c8c",
@@ -547,7 +595,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.btn_popout = ctk.CTkButton(
             self.actions_frame,
-            text="🖥️ Abrir em Janela Separada",
+            text=t("open_separate_window"),
             command=self.open_external_plot,
             fg_color="#4a5568",
             hover_color="#2d3748",
@@ -556,7 +604,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.btn_readmcs = ctk.CTkButton(
             self.actions_frame,
-            text="🔍 Inspecionar Detector (READMCS)",
+            text=t("inspect_detector"),
             command=self.show_details_tab,
             fg_color="#2b6cb0",
             hover_color="#1c4775",
@@ -565,7 +613,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.btn_info = ctk.CTkButton(
             self.actions_frame,
-            text="⚛️ Parâmetros Físicos (WSITE/WDIST)",
+            text=t("physical_parameters"),
             command=self.show_details_tab,
             fg_color="#2b6cb0",
             hover_color="#1c4775",
@@ -574,7 +622,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.btn_export = ctk.CTkButton(
             self.actions_frame,
-            text="💾 Exportar Relatório .RES",
+            text=t("export_report"),
             command=self.export_res_dialog,
             fg_color="#2f855a",
             hover_color="#22543d",
@@ -587,10 +635,10 @@ class MossViewGUI(BaseAppWindow):
         self.tabview.pack(fill="both", expand=True, padx=4, pady=4)
 
         self._tab_names = (
-            "📈 Espectro Mössbauer",
-            "📋 Detalhes & Metadados",
-            "✏️ Editar .JOB",
-            "📝 Logs & Diagnóstico",
+            t("tab_spectrum"),
+            t("tab_details"),
+            t("tab_job"),
+            t("tab_log"),
         )
         self.tab_plot = self.tabview.add(self._tab_names[0])
         self.tab_params = self.tabview.add(self._tab_names[1])
@@ -602,7 +650,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.placeholder_label = ctk.CTkLabel(
             self.plot_container,
-            text="Arraste os arquivos .MOS e .JOB para a caixa à esquerda,\nou clique para selecionar no Explorador de Arquivos.",
+            text=t("plot_placeholder"),
             font=ctk.CTkFont(size=14, slant="italic"),
             text_color="gray60",
         )
@@ -614,7 +662,7 @@ class MossViewGUI(BaseAppWindow):
         self.text_params.pack(fill="both", expand=True, padx=6, pady=6)
         self.text_params.insert(
             "0.0",
-            "Selecione os arquivos .MOS e .JOB para visualizar os parâmetros físicos e diagnósticos.",
+            t("details_placeholder"),
         )
 
         self.job_editor_header = ctk.CTkFrame(self.tab_job, fg_color="transparent")
@@ -622,7 +670,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.lbl_job_status = ctk.CTkLabel(
             self.job_editor_header,
-            text="Nenhum arquivo .JOB carregado",
+            text=t("no_job_loaded"),
             font=ctk.CTkFont(size=12, weight="bold"),
             text_color="gray70",
             anchor="w",
@@ -631,7 +679,7 @@ class MossViewGUI(BaseAppWindow):
 
         self.btn_save_job = ctk.CTkButton(
             self.job_editor_header,
-            text="💾 Salvar .JOB (Ctrl+S)",
+            text=t("save_job"),
             command=self.save_job_file,
             fg_color="#2f855a",
             hover_color="#22543d",
@@ -645,7 +693,7 @@ class MossViewGUI(BaseAppWindow):
         self.text_job_editor.pack(fill="both", expand=True, padx=6, pady=(2, 6))
         self.text_job_editor.insert(
             "0.0",
-            "Selecione os arquivos .MOS e .JOB para editar o arquivo .JOB.",
+            t("job_editor_placeholder"),
         )
         self.text_job_editor.bind("<KeyRelease>", self._on_job_text_changed)
         self.text_job_editor.bind("<Control-s>", self._on_ctrl_s)
@@ -657,7 +705,7 @@ class MossViewGUI(BaseAppWindow):
         self.text_log.pack(fill="both", expand=True, padx=6, pady=6)
         for widget in (self.text_params, self.text_job_editor, self.text_log):
             self._bind_tab_shortcuts(widget)
-        self._log("MossView GUI iniciado com sucesso.")
+        self._log(t("log_app_started"))
 
     def _log(self, message: str):
         """Adiciona uma mensagem à aba de log."""
@@ -670,7 +718,12 @@ class MossViewGUI(BaseAppWindow):
     def _on_theme_change(self, mode: str):
         """Altera o tema visual da janela."""
         if HAS_CUSTOMTKINTER:
-            ctk.set_appearance_mode(mode)
+            theme_modes = {
+                t("theme_system"): "System",
+                t("theme_dark"): "Dark",
+                t("theme_light"): "Light",
+            }
+            ctk.set_appearance_mode(theme_modes[mode])
             if self.processed:
                 self.refresh_plot()
 
@@ -680,12 +733,12 @@ class MossViewGUI(BaseAppWindow):
         executa validação/correção/dobra e solicita confirmação para atualizar e exportar .res.
         """
         try:
-            self._log(f"Lendo MOS: {mos_path}")
-            self._log(f"Lendo JOB: {job_path}")
+            self._log(t("log_read_mos", path=mos_path))
+            self._log(t("log_read_job", path=job_path))
 
             if not mos_path.exists() or not job_path.exists():
                 messagebox.showerror(
-                    "Erro", "Um ou ambos os arquivos selecionados não existem."
+                    t("error_title"), t("error_selected_files_missing")
                 )
                 return
 
@@ -695,7 +748,7 @@ class MossViewGUI(BaseAppWindow):
             plt_text = None
             if plt_path is not None:
                 plt_text = plt_path.read_text(encoding="utf-8", errors="replace")
-                self._log(f"Lendo PLT correspondente: {plt_path}")
+                self._log(t("log_read_plt", path=plt_path))
 
             self.mos_path = mos_path
             self.job_path = job_path
@@ -709,19 +762,23 @@ class MossViewGUI(BaseAppWindow):
             self.refresh_plot()
             self._update_details_tab()
 
-            self._log(f"[OK] Dados brutos plotados: {mos_path.name} ({len(self.processed.raw_counts)} canais)")
+            self._log(
+                t(
+                    "log_raw_data_plotted",
+                    filename=mos_path.name,
+                    channels=len(self.processed.raw_counts),
+                )
+            )
             for diag in self.processed.diagnostics:
-                self._log(f"[DIAGNÓSTICO] {diag}")
+                self._log(t("log_diagnostic", diagnostic=diag))
 
             # 2. Se detectar necessidade de correção/ajuste, pergunta ao usuário
             if self.processed.needs_correction:
                 resumo = "\n".join(f"• {d}" for d in self.processed.diagnostics)
                 msg = (
-                    "Foram detectadas necessidades de correção/ajuste nos dados:\n\n"
-                    f"{resumo}\n\n"
-                    "Deseja atualizar o gráfico com o espectro corrigido/dobrado e exportar o arquivo .res?"
+                    t("correction_prompt", diagnostics=resumo)
                 )
-                if messagebox.askyesno("Atualização e Correção NORMOS", msg):
+                if messagebox.askyesno(t("correction_title"), msg):
                     self.show_corrected = True
                     self.chk_fold_var.set(True)
                     self.refresh_plot()
@@ -729,9 +786,9 @@ class MossViewGUI(BaseAppWindow):
 
         except Exception as e:
             messagebox.showerror(
-                "Erro de Processamento", f"Falha ao processar arquivos:\n{e}"
+                t("error_processing_title"), t("error_processing", error=e)
             )
-            self._log(f"[ERRO] {e}")
+            self._log(t("log_error", error=e))
 
     def _export_res_with_fallback(self):
         """Exporta <nome-do-mos>.res na pasta do .MOS ou em Downloads se houver bloqueio."""
@@ -743,16 +800,16 @@ class MossViewGUI(BaseAppWindow):
             self.mos_path.parent, res_filename, report
         )
         if used_fallback:
-            self._log(f"[FALLBACK DOWNLOADS] Permissão negada na pasta original. Salvo em: {saved_path}")
+            self._log(t("log_export_fallback", path=saved_path))
             messagebox.showinfo(
-                "Arquivo Exportado (Downloads)",
-                f"Não foi possível gravar na pasta do .MOS.\nO arquivo .res foi salvo em:\n{saved_path}",
+                t("exported_downloads_title"),
+                t("exported_downloads_message", path=saved_path),
             )
         else:
-            self._log(f"[OK] Arquivo .res exportado: {saved_path}")
+            self._log(t("log_exported", path=saved_path))
             messagebox.showinfo(
-                "Arquivo Exportado",
-                f"Dados corrigidos exportados com sucesso para:\n{saved_path}",
+                t("exported_title"),
+                t("exported_message", path=saved_path),
             )
 
     def _update_info_display(self):
@@ -760,20 +817,27 @@ class MossViewGUI(BaseAppWindow):
         if not self.processed or not self.mos_path or not self.job_path:
             return
 
-        self.lbl_file_name.configure(text=f"📄 {self.mos_path.name}")
+        self.lbl_file_name.configure(
+            text=t("file_name", filename=self.mos_path.name)
+        )
         self.lbl_pair_info.configure(
-            text=f"MOS: {self.mos_path.name} | JOB: {self.job_path.name}"
+            text=t(
+                "file_pair",
+                mos_filename=self.mos_path.name,
+                job_filename=self.job_path.name,
+            )
         )
         n_ch = (
             len(self.processed.normalized)
             if self.show_corrected
             else len(self.processed.raw_counts)
         )
-        stats_text = (
-            f"Canais: {n_ch} | "
-            f"Vmax: ±{abs(self.processed.job.vmax):.2f} mm/s | "
-            f"BKG: {self.processed.background:,.0f} | "
-            f"PFP: {self.processed.pfp:.2f}"
+        stats_text = t(
+            "file_stats",
+            channels=n_ch,
+            vmax=abs(self.processed.job.vmax),
+            background=self.processed.background,
+            pfp=self.processed.pfp,
         )
         self.lbl_stats.configure(text=stats_text)
 
@@ -805,7 +869,8 @@ class MossViewGUI(BaseAppWindow):
                 plot_spectrum(
                     self.processed.velocity,
                     self.processed.normalized,
-                    title=self.processed.job.title or f"Espectro Corrigido - {self.mos_path.name}",
+                    title=self.processed.job.title
+                    or t("plot_title_corrected", filename=self.mos_path.name),
                     mos_name=self.mos_path.name,
                     job_name=self.job_path.name,
                     is_normalized=True,
@@ -819,7 +884,8 @@ class MossViewGUI(BaseAppWindow):
                 plot_spectrum(
                     self.processed.raw_velocity,
                     self.processed.raw_counts,
-                    title=self.processed.job.title or f"Dados Brutos - {self.mos_path.name}",
+                    title=self.processed.job.title
+                    or t("plot_title_raw", filename=self.mos_path.name),
                     mos_name=self.mos_path.name,
                     job_name=self.job_path.name,
                     is_normalized=False,
@@ -833,17 +899,19 @@ class MossViewGUI(BaseAppWindow):
             self.toolbar.update()
             self.canvas.get_tk_widget().pack(fill="both", expand=True)
 
-            self.tabview.set("📈 Espectro Mössbauer")
+            self.tabview.set(self._tab_names[0])
         except Exception as e:
             messagebox.showerror(
-                "Erro de Plotagem", f"Falha ao renderizar gráfico:\n{e}"
+                t("error_plot_title"), t("error_plot", error=e)
             )
-            self._log(f"[ERRO PLOT] {e}")
+            self._log(t("log_plot_error", error=e))
 
     def open_external_plot(self):
         """Abre o espectro em uma janela independente do Matplotlib."""
         if not self.processed or not self.mos_path or not self.job_path:
-            messagebox.showinfo("Aviso", "Nenhum espectro carregado para exibir.")
+            messagebox.showinfo(
+                t("warning_title"), t("no_spectrum_to_display")
+            )
             return
 
         try:
@@ -851,7 +919,8 @@ class MossViewGUI(BaseAppWindow):
                 plot_spectrum(
                     self.processed.velocity,
                     self.processed.normalized,
-                    title=self.processed.job.title or f"Espectro Corrigido - {self.mos_path.name}",
+                    title=self.processed.job.title
+                    or t("plot_title_corrected", filename=self.mos_path.name),
                     mos_name=self.mos_path.name,
                     job_name=self.job_path.name,
                     is_normalized=True,
@@ -865,14 +934,17 @@ class MossViewGUI(BaseAppWindow):
                 plot_spectrum(
                     self.processed.raw_velocity,
                     self.processed.raw_counts,
-                    title=self.processed.job.title or f"Dados Brutos - {self.mos_path.name}",
+                    title=self.processed.job.title
+                    or t("plot_title_raw", filename=self.mos_path.name),
                     mos_name=self.mos_path.name,
                     job_name=self.job_path.name,
                     is_normalized=False,
                     show_gui=True,
                 )
         except Exception as e:
-            messagebox.showerror("Erro", f"Não foi possível abrir janela externa:\n{e}")
+            messagebox.showerror(
+                t("error_title"), t("error_external_plot", error=e)
+            )
 
     def _update_details_tab(self):
         """Preenche a aba de detalhes com o relatório dos parâmetros físicos e diagnósticos."""
@@ -884,7 +956,7 @@ class MossViewGUI(BaseAppWindow):
         meta_lines = []
         if meta:
             meta_lines.append("-" * 78)
-            meta_lines.append(" Metadados XML do cabeçalho .MOS:")
+            meta_lines.append(t("mos_xml_metadata_header"))
             for k, v in meta.items():
                 meta_lines.append(f"   {k}: {v}")
         full_text = report + ("\n" + "\n".join(meta_lines) if meta_lines else "")
@@ -905,21 +977,22 @@ class MossViewGUI(BaseAppWindow):
         """Atualiza indicador estilo VS Code (●) e visibilidade do botão Salvar."""
         if not self.job_path:
             self.lbl_job_status.configure(
-                text="Nenhum arquivo .JOB carregado", text_color="gray70"
+                text=t("no_job_loaded"), text_color="gray70"
             )
             self.btn_save_job.pack_forget()
             return
 
         if self._job_dirty:
             self.lbl_job_status.configure(
-                text=f"📄 {self.job_path.name} ● (não salvo)",
+                text=t("job_unsaved", filename=self.job_path.name),
                 text_color="#f59e0b",
             )
             if not self.btn_save_job.winfo_ismapped():
                 self.btn_save_job.pack(side="right", padx=4, pady=4)
         else:
             self.lbl_job_status.configure(
-                text=f"📄 {self.job_path.name}", text_color="gray70"
+                text=t("job_saved", filename=self.job_path.name),
+                text_color="gray70",
             )
             self.btn_save_job.pack_forget()
 
@@ -953,9 +1026,9 @@ class MossViewGUI(BaseAppWindow):
         self._refresh_job_dirty_ui()
 
         if used_fb:
-            self._log(f"[FALLBACK DOWNLOADS] .JOB salvo em: {saved_path}")
+            self._log(t("log_job_saved_fallback", path=saved_path))
         else:
-            self._log(f"[OK] Arquivo .JOB salvo: {saved_path}")
+            self._log(t("log_job_saved", path=saved_path))
 
         try:
             mos_text = self.mos_path.read_text(encoding="utf-8", errors="replace")
@@ -966,8 +1039,10 @@ class MossViewGUI(BaseAppWindow):
             self.refresh_plot()
             self._update_details_tab()
         except Exception as e:
-            messagebox.showerror("Erro ao Reprocessar", f".JOB salvo, mas falhou ao reprocessar:\n{e}")
-            self._log(f"[ERRO] {e}")
+            messagebox.showerror(
+                t("error_reprocess_title"), t("error_reprocess", error=e)
+            )
+            self._log(t("log_error", error=e))
 
     def _bind_tab_shortcuts(self, widget):
         """Registra Ctrl+Tab e Ctrl+Shift+Tab para alternar abas."""
@@ -985,14 +1060,18 @@ class MossViewGUI(BaseAppWindow):
     def show_details_tab(self):
         """Muda para a aba de detalhes."""
         if not self.processed:
-            messagebox.showinfo("Aviso", "Selecione os arquivos .MOS e .JOB primeiro.")
+            messagebox.showinfo(
+                t("warning_title"), t("select_files_first")
+            )
             return
-        self.tabview.set("📋 Detalhes & Metadados")
+        self.tabview.set(self._tab_names[1])
 
     def export_res_dialog(self):
         """Exporta manualmente o relatório .res usando a regra de fallback."""
         if not self.processed:
-            messagebox.showinfo("Aviso", "Nenhum dado disponível para exportação.")
+            messagebox.showinfo(
+                t("warning_title"), t("no_data_to_export")
+            )
             return
         self._export_res_with_fallback()
 
@@ -1005,7 +1084,7 @@ class MossViewGUI(BaseAppWindow):
         else:
             target = Path.cwd()
         open_in_system_file_manager(target)
-        self._log(f"Abrindo pasta no gerenciador de arquivos: {target}")
+        self._log(t("log_opening_folder", path=target))
 
 
 def main(initial_mos: Optional[str] = None, initial_job: Optional[str] = None):

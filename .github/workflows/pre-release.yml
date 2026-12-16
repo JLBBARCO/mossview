@@ -83,6 +83,8 @@ jobs:
         shell: bash
         env:
           MOSSVIEW_OUTPUT_NAME: ${{ matrix.asset }}
+          MOSSVIEW_VERSION: ${{ needs.validate-version.outputs.version }}
+          MOSSVIEW_CHANNEL: beta
         run: ${{ matrix.script }}
 
       - name: Build Windows executable
@@ -90,6 +92,8 @@ jobs:
         shell: cmd
         env:
           MOSSVIEW_OUTPUT_NAME: ${{ matrix.asset }}
+          MOSSVIEW_VERSION: ${{ needs.validate-version.outputs.version }}
+          MOSSVIEW_CHANNEL: beta
         run: ${{ matrix.script }}
 
       - name: Compile Windows installer
@@ -104,7 +108,7 @@ jobs:
           }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
           $versionDefine = "/DMyAppVersion=$env:MOSSVIEW_VERSION"
-          & $iscc $versionDefine setup.iss
+          & $iscc $versionDefine '/DMyAppName="MossView Beta"' '/DMyAppId="4D17AA44-2FD0-43AB-86DC-D09B56FA6215"' setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload portable executable

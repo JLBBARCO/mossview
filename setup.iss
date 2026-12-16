@@ -1,7 +1,12 @@
 ; Script Inno Setup para empacotamento do MossView no Windows
 ; Compilado após gerar dist\MossView-Portable-Windows.exe
 
+#ifndef MyAppName
 #define MyAppName "MossView"
+#endif
+#ifndef MyAppId
+#define MyAppId "8F4E5B8A-2C9B-4A6D-9B7A-1E3D5F6A7B8C"
+#endif
 #ifndef MyAppVersion
 #define MyAppVersion 1.0.2
 #endif
@@ -9,7 +14,7 @@
 #define MyAppExeName "MossView.exe"
 
 [Setup]
-AppId={{8F4E5B8A-2C9B-4A6D-9B7A-1E3D5F6A7B8C}
+AppId={{{#MyAppId}}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}

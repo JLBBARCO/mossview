@@ -38,3 +38,4 @@ build/
 dist/
 mossview.spec
 MossView-windows.spec
+MossView-Portable-Windows.spec
