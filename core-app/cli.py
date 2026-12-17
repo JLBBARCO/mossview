@@ -8,11 +8,14 @@ Uso: mossview <caminho.mos> <caminho.job>
 import argparse
 from pathlib import Path
 import sys
+import threading
 
-# Suporte a execução direta do script (ex: python src/mossview/cli.py)
+# Suporte a execução direta do script (ex: python core-app/cli.py)
 if __package__ is None or __package__ == "":
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from mossview.lib import (
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from __init__ import __version__
+    from updater import find_latest_update, load_build_info
+    from lib import (
         analyze_and_process,
         find_matching_plt,
         format_res_report,
@@ -22,6 +25,8 @@ if __package__ is None or __package__ == "":
         save_with_fallback,
     )
 else:
+    from . import __version__
+    from .updater import find_latest_update, load_build_info
     from .lib import (
         analyze_and_process,
         find_matching_plt,
@@ -116,6 +121,23 @@ def run_cli(mos_path: Path, job_path: Path, *, dpi: int = 150) -> int:
     return 0
 
 
+def _start_update_check() -> tuple[threading.Thread, dict]:
+    result: dict = {}
+
+    def _worker():
+        try:
+            version, beta = load_build_info(__version__)
+            update = find_latest_update(version, beta)
+            if update:
+                result["update"] = update
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+    return thread, result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="mossview",
@@ -132,7 +154,19 @@ def main(argv=None):
     if mos_path is None or job_path is None:
         parser.error("Informe explicitamente um arquivo .MOS e um arquivo .JOB.")
 
-    return run_cli(mos_path, job_path, dpi=args.dpi)
+    update_thread, update_result = _start_update_check()
+    exit_code = run_cli(mos_path, job_path, dpi=args.dpi)
+
+    update_thread.join(timeout=0.25)
+    update = update_result.get("update")
+    if update:
+        channel = "Beta" if update.get("prerelease") else "Estável"
+        print(
+            f"[AVISO] Nova versão {update['version']} ({channel}) disponível. "
+            f"Baixe em: {update['url']}"
+        )
+
+    return exit_code
 
 
 if __name__ == "__main__":

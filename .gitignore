@@ -5,7 +5,7 @@
 *.pyc
 *.pyo
 *.pyd
-.__pycache__/
+__pycache__/
 .venv/
 .pytest_cache/
 
@@ -16,14 +16,16 @@
 *.res
 data-control/
 *.$$$
-*.cfg
-stderr.txt
-stdout.txt
+legado/**/*.cfg
+/stderr.txt
+/stdout.txt
 
 # Node modules
 node_modules/
-.vercel
-.env*
+.vercel/
+.env
+.env.*
+!.env.example
 
 # Local Netlify folder
 .netlify
@@ -34,8 +36,7 @@ agents/
 ai-resume.md
 
 # Compiler and build files
-build/
-dist/
-mossview.spec
-MossView-windows.spec
-MossView-Portable-Windows.spec
+/build/
+/dist/
+/MossView-windows.spec
+/MossView-Portable-Windows.spec

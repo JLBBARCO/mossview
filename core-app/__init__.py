@@ -3,4 +3,4 @@
 MossView - Leitor, Analisador, Simulador e Visualizador de Espectros Mössbauer (.MOS e .JOB)
 """
 
-__version__ = "1.0.2"
+__version__ = "2.0.3"

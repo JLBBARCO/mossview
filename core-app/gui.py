@@ -16,7 +16,13 @@ if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from __init__ import __version__
     from i18n import t
-    from updater import find_latest_update, load_build_info
+    from updater import (
+        apply_update,
+        download_update_asset,
+        find_latest_update,
+        load_build_info,
+        select_windows_asset,
+    )
     from lib import (
         ProcessedSpectrum,
         analyze_and_process,
@@ -34,7 +40,13 @@ if __package__ is None or __package__ == "":
 else:
     from . import __version__
     from .i18n import t
-    from .updater import find_latest_update, load_build_info
+    from .updater import (
+        apply_update,
+        download_update_asset,
+        find_latest_update,
+        load_build_info,
+        select_windows_asset,
+    )
     from .lib import (
         ProcessedSpectrum,
         analyze_and_process,
@@ -239,8 +251,7 @@ class MossViewGUI(BaseAppWindow):
         self.bind("<Control-s>", self._on_ctrl_s)
         self.bind("<Control-S>", self._on_ctrl_s)
         self._bind_tab_shortcuts(self)
-        # if getattr(sys, "frozen", False):
-        #     self.after(1500, self._check_for_updates)
+        self.after(1500, self._check_for_updates)
 
         # Carrega arquivos iniciais apenas se ambos forem explicitamente fornecidos
         if initial_mos and initial_job:
@@ -256,26 +267,150 @@ class MossViewGUI(BaseAppWindow):
         def check():
             try:
                 update = find_latest_update(version, beta)
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                self.after(
-                    0,
-                    lambda error=error: self._log(
-                        t("log_update_check_error", error=error)
-                    ),
-                )
+            except (OSError, ValueError, KeyError, TypeError):
                 return
             if update:
-                self.after(0, lambda: self._prompt_update(update))
+                self.after(0, lambda u=update, v=version: self._prompt_update(u, v))
 
         threading.Thread(target=check, daemon=True).start()
 
-    def _prompt_update(self, update):
-        if messagebox.askyesno(
+    def _prompt_update(self, update: dict, current_version: str):
+        channel = (
+            t("update_channel_beta")
+            if update.get("prerelease")
+            else t("update_channel_stable")
+        )
+        if not messagebox.askyesno(
             t("update_available_title"),
-            t("update_available_message", version=update["version"]),
+            t(
+                "update_available_message",
+                current_version=current_version,
+                new_version=update["version"],
+                channel=channel,
+            ),
             parent=self,
         ):
+            return
+
+        asset = select_windows_asset(update.get("assets", []))
+        if asset is None:
             webbrowser.open(update["url"])
+            return
+
+        self._open_update_window(update, asset)
+
+    def _open_update_window(self, update: dict, asset: dict):
+        """Fecha a janela principal e exibe janela dedicada de progresso da atualização."""
+        self.withdraw()
+
+        if HAS_CUSTOMTKINTER:
+            win = ctk.CTkToplevel(self)
+            win.geometry("460x180")
+            win.resizable(False, False)
+            win.title(t("update_window_title"))
+            frame = ctk.CTkFrame(win, fg_color="transparent")
+            frame.pack(fill="both", expand=True, padx=24, pady=24)
+            title_lbl = ctk.CTkLabel(
+                frame,
+                text=f"MossView {update['version']}",
+                font=ctk.CTkFont(size=16, weight="bold"),
+            )
+            title_lbl.pack(anchor="w", pady=(0, 8))
+            status_lbl = ctk.CTkLabel(frame, text=t("update_status_downloading"))
+            status_lbl.pack(anchor="w", pady=(0, 12))
+            progress = ctk.CTkProgressBar(frame, width=410)
+            progress.pack(fill="x")
+            progress.set(0)
+        else:
+            from tkinter import ttk
+
+            win = tk.Toplevel(self)
+            win.geometry("460x180")
+            win.resizable(False, False)
+            win.title(t("update_window_title"))
+            frame = tk.Frame(win)
+            frame.pack(fill="both", expand=True, padx=24, pady=24)
+            title_lbl = tk.Label(
+                frame, text=f"MossView {update['version']}", font=("Segoe UI", 12, "bold")
+            )
+            title_lbl.pack(anchor="w", pady=(0, 8))
+            status_lbl = tk.Label(frame, text=t("update_status_downloading"))
+            status_lbl.pack(anchor="w", pady=(0, 12))
+            progress = ttk.Progressbar(frame, mode="determinate", maximum=100)
+            progress.pack(fill="x")
+
+        def set_status(text: str, ratio: Optional[float] = None):
+            def _apply():
+                if not win.winfo_exists():
+                    return
+                if HAS_CUSTOMTKINTER:
+                    status_lbl.configure(text=text)
+                    if ratio is not None:
+                        progress.set(max(0.0, min(1.0, ratio)))
+                else:
+                    status_lbl.config(text=text)
+                    if ratio is not None:
+                        progress["value"] = max(0.0, min(100.0, ratio * 100.0))
+
+            self.after(0, _apply)
+
+        def on_close():
+            if win.winfo_exists():
+                win.destroy()
+            self.deiconify()
+
+        win.protocol("WM_DELETE_WINDOW", on_close)
+
+        def worker():
+            try:
+                if not getattr(sys, "frozen", False):
+                    set_status(t("update_status_downloading"), 0.35)
+                    set_status(t("update_status_extracting"), 0.7)
+                    set_status(t("update_status_applying"), 1.0)
+                    self.after(
+                        0,
+                        lambda: (
+                            messagebox.showinfo(
+                                t("update_window_title"),
+                                t("update_dev_mode_notice"),
+                                parent=win,
+                            ),
+                            on_close(),
+                        ),
+                    )
+                    return
+
+                def on_progress(downloaded: int, total: int):
+                    if total > 0:
+                        set_status(t("update_status_downloading"), downloaded / total)
+
+                downloaded_path = download_update_asset(
+                    asset["url"],
+                    asset["name"],
+                    progress_callback=on_progress,
+                )
+                if downloaded_path.suffix.lower() == ".zip":
+                    set_status(t("update_status_extracting"), 0.9)
+                set_status(t("update_status_applying"), 1.0)
+
+                if apply_update(downloaded_path):
+                    self.after(200, self.destroy)
+                else:
+                    self.after(0, lambda: (webbrowser.open(update["url"]), on_close()))
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                self.after(
+                    0,
+                    lambda err=error: (
+                        messagebox.showerror(
+                            t("update_window_title"),
+                            t("update_error_message", error=err),
+                            parent=win,
+                        ),
+                        on_close(),
+                    ),
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _load_brand_images(self):
         """Carrega o PNG da marca para uso no cabeçalho e no ícone da janela."""
