@@ -1,103 +1,217 @@
 # MossView
 
-MossView is a command-line tool for reading Mössbauer spectra and plotting relative transmission. The main application is [`src/mossview/cli.py`](src/mossview/cli.py). It reads counts from a `.mos` file and, when it finds an associated `.job` file, uses its metadata for the plot title and velocity scale.
+MossView is a desktop and command-line application for reading, processing, and visualizing Mössbauer spectrum data from NORMOS-compatible `.MOS`, `.MCS`, and `.JOB` files.
+
+It provides:
+
+- A graphical interface for selecting and comparing files.
+- Raw and corrected spectrum plots.
+- NORMOS parameter analysis and `.RES` report generation.
+- Optional matching `.PLT` data comparison.
+- Exported PNG plots and text reports.
+- Automatic fallback to the Downloads folder when output cannot be written beside the source file.
+
+![MossView screenshot](docs/screenshot.png)
 
 ## Requirements
 
-- Python 3.8 or later, as declared in `pyproject.toml`.
-- Dependencies listed in [`requirements.txt`](requirements.txt): NumPy and Matplotlib, with their transitive dependencies pinned there.
+- Python 3.8 or newer.
+- NumPy and Matplotlib.
+- CustomTkinter and tkinterdnd2 for the graphical interface.
 
-Install the dependencies in a virtual environment if desired:
+Windows is the primary tested platform, but the source scripts can also run on macOS and Linux when Tkinter and the required Python packages are available.
+
+## Quick Start
+
+From the repository root:
 
 ```bash
-python -m venv .venv
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-# macOS or Linux
-source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-## Usage
+### Launch the graphical interface
 
-After installing the package, pass a `.mos` or `.job` file to either the
-`mossview` command or the module:
+Windows, macOS, or Linux:
 
 ```bash
-mossview data-control/b025a-26.mos
-python -m mossview data-control/b025adi.job
+python core-app/gui.py
 ```
 
-When given a `.job`, MossView tries to locate the `.mos` file named near the beginning of the job file, then falls back to a file with the same base name. When given a `.mos`, it looks for a `.job` that references it or has the same base name. Paths are checked as provided, then relative to the script directory.
+You can also open an initial file pair from the terminal:
 
-The program prints progress and saves a PNG beside the `.mos` file with the same base name. It also opens an interactive Matplotlib window; close the window to end the process.
+```bash
+python core-app/gui.py "data-control/<file-name>.mos" "data-control/<file-name>.job"
+```
 
-## Processing flow
+The GUI is the easiest option for first-time users. Use **Open files**, select a `.MOS` or `.MCS` file and its matching `.JOB` file, and then use the plot and export controls.
 
-1. Resolves the input path and finds the associated `.mos` and `.job` files.
-2. Reads recognized metadata from the `.job`'s `&DATA ... &END` block: `VMAX` (absolute value), `ND`, and `TRIANG`. The plot uses `VMAX`, defaulting to 10 mm/s when unavailable. `ND` and `TRIANG` are read but do not affect current processing.
-3. Reads counts from the `.mos`. The parser accepts XML containing a `<data>` element, as well as text containing numbers. It can read the XML `time` attribute, but does not currently use it in the plot.
-4. Builds a linear velocity scale from `-VMAX` to `+VMAX`, with one point per count.
-5. Calculates relative transmission as `count / maximum_count × 100` and plots Poisson error bars as `√count / maximum_count × 100`.
-6. Saves and displays the plot.
+### Run the command-line processor
 
-## `&PARAM` block validation
+The CLI requires both a Mössbauer data file and a NORMOS job file:
 
-When a `.job` file is available, the program examines assignments only inside the `&PARAM ... &END` block. It compares selected parameters with final values found in tables in the same file. It also checks `ARX` values above 0.5 mm/s when no applicable reference is available. If it finds discrepancies, it writes a copy with the `-updated.job` suffix, reports the changes, and uses that copy. The original `.job` is not overwritten by this process.
+```bash
+python core-app/cli.py "data-control/<file-name>.mos" "data-control/<file-name>.job"
+```
 
-This correction is a heuristic for numeric discrepancies and `ARX` values. It is not a complete NORMOS format validator or a guarantee of physical correctness. Review the `-updated.job` file before using it with another program.
+Set the output resolution if needed:
 
-## Repository components
+```bash
+python core-app/cli.py "data-control/<file-name>.mos" "data-control/<file-name>.job" --dpi 300
+```
 
-| Path                  | Purpose                                                                                                                          |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `src/mossview/cli.py` | Main application: file reading, association, limited validation, and plotting.                                                   |
-| `data-control/`       | Local sample `.mos`, `.job`, and image files. This directory is ignored by Git.                                                  |
-| `legado/main.py`      | Independent plotting simulator for damped sine waves and Lissajous curves; it is not called by the current MossView application. |
-| `legado/executables/` | Historical DOS/MBPLOT-related executables, separate from the main application.                                                   |
-| `website/`            | Minimal website content; it does not provide a working viewer interface.                                                         |
-| `pyproject.toml`      | Package metadata and Semantic Release configuration.                                                                             |
-| `.github/workflows/`  | Release and PyPI publishing automation.                                                                                          |
+Show all CLI options:
 
-## Website deployment
+```bash
+python core-app/cli.py --help
+```
 
-The static website is configured for Netlify through [`netlify.toml`](netlify.toml).
-The repository root is used as the build base, no build command is required, and
-Netlify publishes the [`website/`](website/) directory directly.
+## Available Terminal Commands
 
-To deploy it, create a new Netlify site linked to this repository and leave the
-build settings empty; the committed configuration supplies the publish
-directory. A custom domain, if needed, must be configured in the Netlify site
-settings.
+| Purpose                                   | Command                                                                                |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- |
+| Open the GUI                              | `python core-app/gui.py`                                                               |
+| Open the GUI with sample files            | `python core-app/gui.py "data-control/<file-name>.mos" "data-control/<file-name>.job"` |
+| Display CLI help                          | `python core-app/cli.py --help`                                                        |
+| Process a `.MOS` and `.JOB` pair          | `python core-app/cli.py "path/to/data.mos" "path/to/control.job"`                      |
+| Process an `.MCS` and `.JOB` pair         | `python core-app/cli.py "path/to/data.mcs" "path/to/control.job"`                      |
+| Set the PNG resolution                    | `python core-app/cli.py "data.mos" "control.job" --dpi 300`                            |
+| Build the Windows portable GUI            | `core-app\build.bat`                                                                   |
+| Build the Linux portable GUI              | `bash core-app/build.sh`                                                               |
+| Build the unified GUI and CLI executables | `python -m PyInstaller mossview.spec --noconfirm`                                      |
 
-## Current scope and limitations
+When using the unified PyInstaller specification, it creates:
 
-- The available interface is a CLI with an interactive plot; there is no dedicated GUI or web application.
-- The velocity axis is always linear and symmetric. The program does not use `ND` or `TRIANG` to reconstruct other acquisition geometries.
-- The permissive text parser extracts numeric tokens but does not support every possible `.mos` format.
-- The package provides both the `mossview` console command and `python -m mossview`.
-- `legado/README.md` describes a historical system and its executables, not the current implementation.
+- `dist/mossview/mossview` or `dist/mossview/mossview.exe` for the GUI.
+- `dist/mossview/mossview-terminal` or `dist/mossview/mossview-terminal.exe` for the CLI.
 
-## Development and releases
+## Input Files
 
-Release versions are controlled by [version.txt](version.txt):
+### `.MOS` or `.MCS`
 
-- `main` uses the `release` entry and creates a stable PyPI release.
-- `beta` uses the `pre-release` entry and creates a prerelease. If the entry has no
-  prerelease suffix, the workflow adds `b0` automatically; a `-beta` suffix is
-  converted to `b0` (for example, `1.0.3` or `1.0.3-beta` becomes `1.0.3b0`).
+The spectrum data file contains channel counts. MossView supports the repository's Mössbauer text/XML representations and extracts the available channel data before plotting.
 
-If the selected version already exists on PyPI or as a Git tag, the workflow
-stops and asks the developer to set a valid, unused version in `version.txt`.
-The compiled GUI checks its matching release channel in the background on startup;
-when an update is available, the user can open its GitHub download page. The CLI
-does not check for updates. Windows beta installers use `MossView Beta` as their
-default install folder, separate from the stable `MossView` installation.
-The workflow runs on `main` and `beta` only when `version.txt`,
-`src/mossview/build.sh`, `src/mossview/build.bat`, `src/mossview/cli.py`,
-`src/mossview/gui.py`, something under `src/mossview/lib/`, or a workflow file
-changes.
+### `.JOB`
+
+The job file provides NORMOS parameters used to interpret the spectrum, including velocity limits and acquisition parameters. MossView reads parameters such as `VMAX`, `ND`, `TRIANG`, `NLTEXT`, `PFP`, and background-related values when available.
+
+### `.PLT`
+
+When a matching `.PLT` file is found beside the `.MOS` or `.JOB` file, MossView can use it as a reference series for comparison or correction.
+
+## CLI Output
+
+After a successful run, MossView writes output beside the selected `.MOS` or `.MCS` file:
+
+- `<spectrum-name>.png` — raw spectrum plot.
+- `<spectrum-name>.res` — generated report when correction is needed.
+- `<spectrum-name>-correctly.png` — corrected spectrum plot when correction is needed.
+
+If the source directory is protected or cannot be written, MossView saves the files to the user's Downloads folder and reports the fallback path in the terminal.
+
+## GUI Workflow
+
+1. Start MossView with `python core-app/gui.py`.
+2. Open a `.MOS`/`.MCS` file and a matching `.JOB` file.
+3. Review the detected file information and physical parameters.
+4. Update or export the plot.
+5. Open the separate plot window or inspect the detector report.
+6. Use the export action to save generated reports and figures.
+
+The GUI can be started with a pair of paths as arguments, for example:
+
+```bash
+python core-app/gui.py "path/to/data.mos" "path/to/control.job"
+```
+
+## Processing Overview
+
+1. Read and parse the `.MOS` or `.MCS` channel data.
+2. Read the matching `.JOB` parameters.
+3. Locate a matching `.PLT` file if one exists.
+4. Detect correction requirements and process the spectrum.
+5. Generate raw and, when needed, corrected plots.
+6. Write reports and plots to disk.
+
+The correction and folding features are intended to assist analysis. Results should be reviewed against the original NORMOS inputs and the scientific requirements of the experiment.
+
+## Sample Files
+
+The repository includes examples under `data-control/` and `legado/executables/`:
+
+```bash
+python core-app/cli.py "data-control/<file-name>.mos" "data-control/<file-name>.job"
+```
+
+Additional historical Mössbauer fixtures are available in `legado/executables/`.
+
+## Repository Layout
+
+| Path                  | Purpose                                                   |
+| --------------------- | --------------------------------------------------------- |
+| `core-app/gui.py`     | Graphical application entry point.                        |
+| `core-app/cli.py`     | Command-line application entry point.                     |
+| `core-app/lib/`       | Parsing, analysis, plotting, pairing, and file utilities. |
+| `core-app/locales/`   | English and Portuguese GUI translations.                  |
+| `core-app/assets/`    | Icons and graphical assets.                               |
+| `data-control/`       | Working `.MOS`, `.JOB`, `.RES`, and plot examples.        |
+| `legado/`             | Historical executables and legacy references.             |
+| `docs/screenshot.png` | GUI screenshot used in this README.                       |
+| `mossview.spec`       | Unified PyInstaller build for GUI and CLI executables.    |
+| `requirements.txt`    | Python runtime dependencies.                              |
+
+## Building from Source
+
+Install dependencies and PyInstaller:
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip install pyinstaller
+```
+
+### Windows
+
+```powershell
+core-app\build.bat
+```
+
+Or use the unified specification:
+
+```powershell
+python -m PyInstaller mossview.spec --noconfirm
+```
+
+### Linux
+
+```bash
+bash core-app/build.sh
+```
+
+The build scripts create portable executables under `dist/`.
+
+## Development
+
+Run the test suite from the repository root:
+
+```bash
+python -m pytest
+```
+
+Run a focused test module:
+
+```bash
+python -m pytest tests/test_mossview.py
+```
+
+## Releases
+
+Release versions are controlled by `version.txt`:
+
+- `release` is used for stable releases.
+- `pre-release` is used for beta releases.
+
+Stable releases run from the `main` branch. Beta releases run from the `beta` branch.
 
 ## License
 
-Distributed under the MIT License. See [`LICENSE`](LICENSE).
+Distributed under the MIT License. See [LICENSE](LICENSE).

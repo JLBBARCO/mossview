@@ -14,7 +14,6 @@ __pycache__/
 *.job
 *.plt
 *.res
-data-control/
 *.$$$
 legado/**/*.cfg
 /stderr.txt
