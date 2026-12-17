@@ -8,7 +8,7 @@
 #define MyAppId "8F4E5B8A-2C9B-4A6D-9B7A-1E3D5F6A7B8C"
 #endif
 #ifndef MyAppVersion
-#define MyAppVersion 1.0.2
+#define MyAppVersion 2.0.3
 #endif
 #define MyAppPublisher "MossView"
 #define MyAppExeName "MossView.exe"
