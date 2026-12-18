@@ -128,7 +128,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mossview-installer-windows
-          path: dist/installer/MossView-Setup-*.exe
+          path: dist/installer/Instalador_MossView-*.exe
           if-no-files-found: error
 
   release:

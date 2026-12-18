@@ -6,6 +6,7 @@ Compatível com NORMOS DOS (WDIST/MBPLOT) usando núcleo puro-Python.
 """
 
 import sys
+import tempfile
 import threading
 import webbrowser
 from pathlib import Path
@@ -16,11 +17,12 @@ if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from __init__ import __version__
     from i18n import t
+    from logger import get_logger
     from updater import (
         apply_update,
         download_update_asset,
         find_latest_update,
-        load_build_info,
+        is_prerelease_version,
         select_windows_asset,
     )
     from lib import (
@@ -40,11 +42,12 @@ if __package__ is None or __package__ == "":
 else:
     from . import __version__
     from .i18n import t
+    from .logger import get_logger
     from .updater import (
         apply_update,
         download_update_asset,
         find_latest_update,
-        load_build_info,
+        is_prerelease_version,
         select_windows_asset,
     )
     from .lib import (
@@ -61,6 +64,8 @@ else:
         plot_spectrum,
         save_text_with_fallback,
     )
+
+logger = get_logger(__name__)
 
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -258,16 +263,18 @@ class MossViewGUI(BaseAppWindow):
             self.load_files(Path(initial_mos), Path(initial_job))
 
     def _check_for_updates(self):
-        try:
-            version, beta = load_build_info(__version__)
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            self._log(t("log_update_check_error", error=error))
-            return
+        version = __version__
+        channel = "Beta" if is_prerelease_version(version) else "Estável"
+        logger.info("GUI iniciada: versão=%s, canal=%s", version, channel)
 
         def check():
             try:
-                update = find_latest_update(version, beta)
-            except (OSError, ValueError, KeyError, TypeError):
+                update = find_latest_update(version)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                logger.exception("Falha ao verificar atualizações no GitHub")
+                self.after(
+                    0, lambda err=error: self._log(t("log_update_check_error", error=err))
+                )
                 return
             if update:
                 self.after(0, lambda u=update, v=version: self._prompt_update(u, v))
@@ -280,8 +287,13 @@ class MossViewGUI(BaseAppWindow):
             if update.get("prerelease")
             else t("update_channel_stable")
         )
+        title = t(
+            "update_available_title_beta"
+            if update.get("prerelease")
+            else "update_available_title_stable"
+        )
         if not messagebox.askyesno(
-            t("update_available_title"),
+            title,
             t(
                 "update_available_message",
                 current_version=current_version,
@@ -290,13 +302,23 @@ class MossViewGUI(BaseAppWindow):
             ),
             parent=self,
         ):
+            logger.info("Atualização %s recusada pelo usuário", update["version"])
+            return
+
+        if not getattr(sys, "frozen", False):
+            logger.warning(
+                "Atualização %s encontrada em modo de desenvolvimento; instalador não será executado",
+                update["version"],
+            )
             return
 
         asset = select_windows_asset(update.get("assets", []))
         if asset is None:
+            logger.warning("Instalador Windows não encontrado na release %s", update["version"])
             webbrowser.open(update["url"])
             return
 
+        logger.info("Atualização %s confirmada pelo usuário", update["version"])
         self._open_update_window(update, asset)
 
     def _open_update_window(self, update: dict, asset: dict):
@@ -363,34 +385,24 @@ class MossViewGUI(BaseAppWindow):
 
         def worker():
             try:
-                if not getattr(sys, "frozen", False):
-                    set_status(t("update_status_downloading"), 0.35)
-                    set_status(t("update_status_extracting"), 0.7)
-                    set_status(t("update_status_applying"), 1.0)
-                    self.after(
-                        0,
-                        lambda: (
-                            messagebox.showinfo(
-                                t("update_window_title"),
-                                t("update_dev_mode_notice"),
-                                parent=win,
-                            ),
-                            on_close(),
-                        ),
-                    )
-                    return
-
                 def on_progress(downloaded: int, total: int):
                     if total > 0:
-                        set_status(t("update_status_downloading"), downloaded / total)
+                        percent = int(downloaded * 100 / total)
+                        if percent // 10 > last_logged_percent[0] // 10:
+                            logger.info("Download da atualização: %d%%", percent)
+                            last_logged_percent[0] = percent
+                        set_status(
+                            f"{t('update_status_downloading')} {percent}%",
+                            downloaded / total,
+                        )
 
+                last_logged_percent = [-1]
                 downloaded_path = download_update_asset(
                     asset["url"],
-                    asset["name"],
+                    "Instalador_MossView_Update.exe",
+                    dest_dir=Path(tempfile.gettempdir()),
                     progress_callback=on_progress,
                 )
-                if downloaded_path.suffix.lower() == ".zip":
-                    set_status(t("update_status_extracting"), 0.9)
                 set_status(t("update_status_applying"), 1.0)
 
                 if apply_update(downloaded_path):
@@ -398,6 +410,7 @@ class MossViewGUI(BaseAppWindow):
                 else:
                     self.after(0, lambda: (webbrowser.open(update["url"]), on_close()))
             except (OSError, ValueError, KeyError, TypeError) as error:
+                logger.exception("Falha durante a instalação da atualização")
                 self.after(
                     0,
                     lambda err=error: (
@@ -641,6 +654,7 @@ class MossViewGUI(BaseAppWindow):
             if pair:
                 self.load_files(pair[0], pair[1])
         except Exception as e:
+            logger.exception("Falha ao processar arquivos arrastados")
             messagebox.showerror(
                 t("error_read_title"), t("error_drop_file", error=e)
             )
@@ -925,6 +939,11 @@ class MossViewGUI(BaseAppWindow):
                     self._export_res_with_fallback()
 
         except Exception as e:
+            logger.exception(
+                "Falha ao importar/processar .MOS=%s e .JOB=%s",
+                mos_path,
+                job_path,
+            )
             messagebox.showerror(
                 t("error_processing_title"), t("error_processing", error=e)
             )
@@ -1041,6 +1060,7 @@ class MossViewGUI(BaseAppWindow):
 
             self.tabview.set(self._tab_names[0])
         except Exception as e:
+            logger.exception("Falha ao renderizar o gráfico")
             messagebox.showerror(
                 t("error_plot_title"), t("error_plot", error=e)
             )
@@ -1179,6 +1199,7 @@ class MossViewGUI(BaseAppWindow):
             self.refresh_plot()
             self._update_details_tab()
         except Exception as e:
+            logger.exception("Falha ao reprocessar arquivos após salvar .JOB")
             messagebox.showerror(
                 t("error_reprocess_title"), t("error_reprocess", error=e)
             )
@@ -1229,12 +1250,20 @@ class MossViewGUI(BaseAppWindow):
 
 def main(initial_mos: Optional[str] = None, initial_job: Optional[str] = None):
     """Ponto de entrada da interface gráfica MossView."""
+    channel = "Beta" if is_prerelease_version(__version__) else "Estável"
+    logger.info("Inicializando GUI MossView versão=%s, canal=%s", __version__, channel)
     if not initial_mos and not initial_job and len(sys.argv) >= 3:
         initial_mos = sys.argv[1]
         initial_job = sys.argv[2]
 
-    app = MossViewGUI(initial_mos=initial_mos, initial_job=initial_job)
-    app.mainloop()
+    try:
+        app = MossViewGUI(initial_mos=initial_mos, initial_job=initial_job)
+        app.mainloop()
+    except Exception:
+        logger.exception("Erro fatal na GUI MossView")
+        raise
+    finally:
+        logger.info("Encerrando GUI MossView versão=%s, canal=%s", __version__, channel)
 
 
 if __name__ == "__main__":

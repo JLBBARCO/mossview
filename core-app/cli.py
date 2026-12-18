@@ -14,7 +14,8 @@ import threading
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from __init__ import __version__
-    from updater import find_latest_update, load_build_info
+    from logger import get_logger
+    from updater import find_latest_update, is_prerelease_version
     from lib import (
         analyze_and_process,
         find_matching_plt,
@@ -26,7 +27,8 @@ if __package__ is None or __package__ == "":
     )
 else:
     from . import __version__
-    from .updater import find_latest_update, load_build_info
+    from .logger import get_logger
+    from .updater import find_latest_update, is_prerelease_version
     from .lib import (
         analyze_and_process,
         find_matching_plt,
@@ -36,6 +38,8 @@ else:
         save_text_with_fallback,
         save_with_fallback,
     )
+
+logger = get_logger(__name__)
 
 
 def run_cli(mos_path: Path, job_path: Path, *, dpi: int = 150) -> int:
@@ -54,6 +58,8 @@ def run_cli(mos_path: Path, job_path: Path, *, dpi: int = 150) -> int:
     if not job_path.exists():
         raise FileNotFoundError(f"Arquivo .JOB não encontrado: {job_path}")
 
+    logger.info("Importando .MOS: %s", mos_path)
+    logger.info("Importando .JOB: %s", job_path)
     mos_text = mos_path.read_text(encoding="utf-8", errors="replace")
     job_text = job_path.read_text(encoding="utf-8", errors="replace")
     plt_path = find_matching_plt(mos_path, job_path)
@@ -123,15 +129,19 @@ def run_cli(mos_path: Path, job_path: Path, *, dpi: int = 150) -> int:
 
 def _start_update_check() -> tuple[threading.Thread, dict]:
     result: dict = {}
+    version = __version__
+    channel = "Beta" if is_prerelease_version(version) else "Estável"
+    logger.info(
+        "CLI verificando atualizações: versão=%s, canal=%s", version, channel
+    )
 
     def _worker():
         try:
-            version, beta = load_build_info(__version__)
-            update = find_latest_update(version, beta)
+            update = find_latest_update(version)
             if update:
                 result["update"] = update
         except (OSError, ValueError, KeyError, TypeError):
-            pass
+            logger.exception("Falha ao verificar atualizações no GitHub")
 
     thread = threading.Thread(target=_worker, daemon=True)
     thread.start()
@@ -139,6 +149,8 @@ def _start_update_check() -> tuple[threading.Thread, dict]:
 
 
 def main(argv=None):
+    channel = "Beta" if is_prerelease_version(__version__) else "Estável"
+    logger.info("Inicializando CLI MossView versão=%s, canal=%s", __version__, channel)
     parser = argparse.ArgumentParser(
         prog="mossview",
         description="MossView CLI - Processamento e Visualização Mössbauer compatível com NORMOS",
@@ -147,26 +159,33 @@ def main(argv=None):
     parser.add_argument("job_file", help="Caminho do arquivo .JOB")
     parser.add_argument("--dpi", type=int, default=150, help="Resolução DPI dos gráficos (padrão: 150)")
 
-    args = parser.parse_args(argv)
-    p1 = Path(args.mos_file)
-    p2 = Path(args.job_file)
-    mos_path, job_path = pair_mos_and_job([p1, p2])
-    if mos_path is None or job_path is None:
-        parser.error("Informe explicitamente um arquivo .MOS e um arquivo .JOB.")
+    try:
+        args = parser.parse_args(argv)
+        p1 = Path(args.mos_file)
+        p2 = Path(args.job_file)
+        mos_path, job_path = pair_mos_and_job([p1, p2])
+        if mos_path is None or job_path is None:
+            parser.error("Informe explicitamente um arquivo .MOS e um arquivo .JOB.")
 
-    update_thread, update_result = _start_update_check()
-    exit_code = run_cli(mos_path, job_path, dpi=args.dpi)
+        update_thread, update_result = _start_update_check()
+        exit_code = run_cli(mos_path, job_path, dpi=args.dpi)
 
-    update_thread.join(timeout=0.25)
-    update = update_result.get("update")
-    if update:
-        channel = "Beta" if update.get("prerelease") else "Estável"
-        print(
-            f"[AVISO] Nova versão {update['version']} ({channel}) disponível. "
-            f"Baixe em: {update['url']}"
-        )
+        update_thread.join(timeout=0.25)
+        update = update_result.get("update")
+        if update:
+            update_channel = "Beta" if update.get("prerelease") else "Estável"
+            logger.info("Atualização %s disponível (%s)", update["version"], update_channel)
+            print(
+                f"[AVISO] Nova versão {update['version']} ({update_channel}) disponível. "
+                f"Baixe em: {update['url']}"
+            )
 
-    return exit_code
+        return exit_code
+    except Exception:
+        logger.exception("Erro fatal na CLI MossView")
+        raise
+    finally:
+        logger.info("Encerrando CLI MossView versão=%s, canal=%s", __version__, channel)
 
 
 if __name__ == "__main__":

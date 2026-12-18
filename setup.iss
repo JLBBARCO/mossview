@@ -11,7 +11,7 @@
 #define MyAppVersion 2.0.3
 #endif
 #define MyAppPublisher "MossView"
-#define MyAppExeName "MossView.exe"
+#define MyAppExeName "mossview.exe"
 
 [Setup]
 AppId={{{#MyAppId}}}
@@ -23,7 +23,7 @@ DisableDirPage=no
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=dist\installer
-OutputBaseFilename=MossView-Setup-{#MyAppVersion}
+OutputBaseFilename=Instalador_MossView-{#MyAppVersion}
 SetupIconFile=core-app\assets\icon\mossview-logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma
@@ -43,6 +43,9 @@ Source: "dist\MossView-Portable-Windows.exe"; DestDir: "{app}"; DestName: "{#MyA
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\mossview.exe"; Flags: nowait postinstall
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
