@@ -121,6 +121,16 @@ def test_beta_alias_and_extended_prerelease_tags():
     assert updater.is_prerelease_version("2.0.3") is False
 
 
+def test_load_build_info_uses_canonical_version_file(tmp_path, monkeypatch):
+    (tmp_path / "version.txt").write_text(
+        "release=2.1.0\npre-release=2.1.0-beta.1\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(updater.sys, "_MEIPASS", str(tmp_path), raising=False)
+
+    assert updater.load_build_info("2.0.3") == ("2.1.0", False)
+    assert updater.load_build_info("2.0.3-beta") == ("2.1.0-beta.1", True)
+
+
 def test_select_windows_asset_and_download(tmp_path):
     assets = [
         {"name": "MossView-Portable-Windows.exe", "url": "https://example.com/p.exe", "size": 10},

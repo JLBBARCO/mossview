@@ -18,6 +18,7 @@ dnd_datas, dnd_binaries, dnd_hiddenimports = collect_all("tkinterdnd2")
 shared_datas = [
     (str(ROOT / "core-app" / "assets"), "assets"),
     (str(ROOT / "core-app" / "locales"), "locales"),
+    (str(ROOT / "version.txt"), "."),
     *ctk_datas,
     *dnd_datas,
 ]
@@ -60,6 +61,7 @@ cli_a = Analysis(
     datas=[
         (str(ROOT / "core-app" / "assets"), "assets"),
         (str(ROOT / "core-app" / "locales"), "locales"),
+        (str(ROOT / "version.txt"), "."),
     ],
     hiddenimports=[],
     hookspath=[],

@@ -27,9 +27,25 @@ def is_prerelease_version(version: str) -> bool:
 
 
 def load_build_info(default_version: str) -> tuple[str, bool]:
-    build_info = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "build_info.json"
+    app_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    build_info = app_dir / "build_info.json"
     if not build_info.exists():
-        return default_version, is_prerelease_version(default_version)
+        version_file = app_dir / "version.txt"
+        if not version_file.exists():
+            version_file = Path(__file__).resolve().parent.parent / "version.txt"
+        if not version_file.exists():
+            return default_version, is_prerelease_version(default_version)
+
+        version_key = (
+            "pre-release" if is_prerelease_version(default_version) else "release"
+        )
+        versions = {}
+        for line in version_file.read_text(encoding="utf-8").splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key.strip() in {"release", "pre-release"}:
+                versions[key.strip()] = value.strip()
+        version = versions.get(version_key, default_version)
+        return version, is_prerelease_version(version)
 
     data = json.loads(build_info.read_text(encoding="utf-8"))
     version = data.get("version")

@@ -6,7 +6,7 @@ OUTPUT_NAME="${MOSSVIEW_OUTPUT_NAME:-MossView-Portable-Linux}"
 BUILD_INFO="$(mktemp)"
 trap 'rm -f "$BUILD_INFO"' EXIT
 
-MOSSVIEW_BUILD_INFO="$BUILD_INFO" python -c 'import json, os; from pathlib import Path; Path(os.environ["MOSSVIEW_BUILD_INFO"]).write_text(json.dumps({"version": os.getenv("MOSSVIEW_VERSION", "2.0.3"), "beta": os.getenv("MOSSVIEW_CHANNEL") == "beta"}), encoding="utf-8")'
+MOSSVIEW_BUILD_INFO="$BUILD_INFO" MOSSVIEW_VERSION_FILE="$SCRIPT_DIR/../version.txt" python -c 'import json, os; from pathlib import Path; key = "pre-release=" if os.getenv("MOSSVIEW_CHANNEL") == "beta" else "release="; version = os.getenv("MOSSVIEW_VERSION") or next(line.split("=", 1)[1].strip() for line in Path(os.environ["MOSSVIEW_VERSION_FILE"]).read_text(encoding="utf-8").splitlines() if line.startswith(key)); Path(os.environ["MOSSVIEW_BUILD_INFO"]).write_text(json.dumps({"version": version, "beta": os.getenv("MOSSVIEW_CHANNEL") == "beta"}), encoding="utf-8")'
 
 python -m PyInstaller \
   --noconfirm \
