@@ -56,30 +56,39 @@ def test_finds_latest_release_for_matching_channel():
         }
 
 
-def test_beta_channel_also_accepts_newer_stable_release():
+def test_beta_channel_only_checks_prereleases():
     releases = [
         {
-            "tag_name": "v2.0.0",
+            "tag_name": "v2.2.0",
             "prerelease": False,
             "draft": False,
-            "html_url": "https://github.com/jlbbarco/mossview/releases/tag/v2.0.0",
-            "assets": [],
+            "html_url": "https://github.com/jlbbarco/mossview/releases/tag/v2.2.0",
         },
         {
-            "tag_name": "v2.0.0-beta.1",
+            "tag_name": "v2.1.0-beta.2",
             "prerelease": True,
             "draft": False,
-            "html_url": "https://github.com/jlbbarco/mossview/releases/tag/v2.0.0-beta.1",
+            "html_url": "https://github.com/jlbbarco/mossview/releases/tag/v2.1.0-beta.2",
+        },
+        {
+            "tag_name": "v2.1.0-beta.1",
+            "prerelease": True,
+            "draft": False,
+            "html_url": "https://github.com/jlbbarco/mossview/releases/tag/v2.1.0-beta.1",
             "assets": [],
         },
     ]
     response = io.BytesIO(json.dumps(releases).encode())
 
     with patch.object(updater, "urlopen", return_value=response):
-        result = updater.find_latest_update("2.0.0-beta.1")
+        result = updater.find_latest_update("2.1.0-beta.1")
         assert result is not None
-        assert result["version"] == "2.0.0"
-        assert result["prerelease"] is False
+        assert result["version"] == "2.1.0-beta.2"
+        assert result["prerelease"] is True
+
+    response = io.BytesIO(json.dumps(releases[:1]).encode())
+    with patch.object(updater, "urlopen", return_value=response):
+        assert updater.find_latest_update("2.1.0-beta.1") is None
 
 
 def test_does_not_offer_same_or_newer_version():
@@ -170,7 +179,17 @@ def test_build_windows_update_script_and_dev_mode_guard(tmp_path):
     assert "4321" in script
     assert "/VERYSILENT" in script
     assert "-Verb RunAs" in script
+    assert "-PassThru" in script
+    assert f'start "" /D "{exe_path.parent}" "{exe_path}"' in script
+    assert "if errorlevel 1 goto update_failed" in script
     assert str(exe_path) in script
+
+    portable_path = tmp_path / "MossView-Portable-Windows.exe"
+    portable_script = updater.build_windows_update_script(
+        portable_path, exe_path, pid=4321, needs_elevation=False
+    )
+    assert f'move /y "{portable_path}" "{exe_path}"' in portable_script
+    assert f'start "" /D "{exe_path.parent}" "{exe_path}"' in portable_script
 
     zip_path = tmp_path / "MossView-Portable-Windows.zip"
     zip_script = updater.build_windows_update_script(
