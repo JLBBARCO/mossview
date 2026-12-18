@@ -95,7 +95,7 @@ def find_latest_update(
     for release in releases:
         if not isinstance(release, dict) or release.get("draft"):
             continue
-        if not include_prereleases and release.get("prerelease"):
+        if bool(release.get("prerelease")) != include_prereleases:
             continue
         tag = release.get("tag_name")
         if not isinstance(tag, str):
@@ -232,9 +232,9 @@ def build_windows_update_script(
     elif "setup" in name_lower:
         if needs_elevation:
             apply_cmd = (
-                f'powershell -NoProfile -Command "Start-Process -FilePath \'{dl}\' '
+                f'powershell -NoProfile -Command "$p=Start-Process -FilePath \'{dl}\' '
                 f'-ArgumentList \'/VERYSILENT\',\'/SUPPRESSMSGBOXES\',\'/NORESTART\' '
-                f'-Verb RunAs -Wait"'
+                f'-Verb RunAs -Wait -PassThru; exit $p.ExitCode"'
             )
         else:
             apply_cmd = (
@@ -260,9 +260,15 @@ def build_windows_update_script(
             "    goto wait_pid",
             ")",
             apply_cmd,
-            f'start "" "{exe}"',
+            "if errorlevel 1 goto update_failed",
+            f'if not exist "{exe}" goto update_failed',
             f'if exist "{dl}" del /f /q "{dl}" >NUL 2>&1',
             f'rmdir /s /q "{dl_dir}" >NUL 2>&1',
+            f'start "" /D "{install_dir}" "{exe}"',
+            "goto update_done",
+            ":update_failed",
+            f'start "" /D "{install_dir}" "{exe}"',
+            ":update_done",
             'del /f /q "%~f0" >NUL 2>&1',
             "",
         ]
