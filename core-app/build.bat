@@ -4,8 +4,9 @@ setlocal
 set "SCRIPT_DIR=%~dp0"
 if "%MOSSVIEW_OUTPUT_NAME%"=="" set "MOSSVIEW_OUTPUT_NAME=MossView-Portable-Windows"
 set "MOSSVIEW_BUILD_INFO=%TEMP%\mossview-build-info.json"
+set "MOSSVIEW_VERSION_FILE=%SCRIPT_DIR%..\version.txt"
 
-python -c "import json,os,pathlib; pathlib.Path(os.environ['MOSSVIEW_BUILD_INFO']).write_text(json.dumps({'version':os.getenv('MOSSVIEW_VERSION','2.0.3'),'beta':os.getenv('MOSSVIEW_CHANNEL')=='beta'}),encoding='utf-8')"
+python -c "import json,os,pathlib; key='pre-release=' if os.getenv('MOSSVIEW_CHANNEL')=='beta' else 'release='; version=os.getenv('MOSSVIEW_VERSION') or next(line.split('=',1)[1].strip() for line in pathlib.Path(os.environ['MOSSVIEW_VERSION_FILE']).read_text(encoding='utf-8').splitlines() if line.startswith(key)); pathlib.Path(os.environ['MOSSVIEW_BUILD_INFO']).write_text(json.dumps({'version':version,'beta':os.getenv('MOSSVIEW_CHANNEL')=='beta'}),encoding='utf-8')"
 if errorlevel 1 exit /b %errorlevel%
 
 python -m PyInstaller ^

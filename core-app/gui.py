@@ -436,9 +436,14 @@ class MossViewGUI(BaseAppWindow):
             self.window_icon_image = None
 
     def _set_window_icon(self):
-        """Define o PNG da marca como ícone da janela."""
+        """Define a imagem da marca como ícone da janela."""
         if self.window_icon_image is not None:
             self.iconphoto(True, self.window_icon_image)
+        if sys.platform == "win32":
+            app_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+            icon_path = app_dir / "assets" / "icon" / "mossview-logo.ico"
+            if icon_path.exists():
+                self.iconbitmap(default=str(icon_path))
 
     def _build_layout(self):
         """Monta o grid principal e os componentes visuais."""

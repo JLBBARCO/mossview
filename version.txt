@@ -1,2 +1,2 @@
-release=2.1.0
-pre-release=2.1.0-beta-26.12.17.14.30
+release=2.1.1
+pre-release=2.1.1-beta-26.12.18.14.30
