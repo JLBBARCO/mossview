@@ -8,86 +8,69 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.request import Request, urlopen
 
+from packaging.version import InvalidVersion, Version
+
+try:
+    from .logger import get_logger
+except ImportError:
+    from logger import get_logger
+
 
 REPOSITORY = "jlbbarco/mossview"
-REQUEST_TIMEOUT = 3
-VERSION_PATTERN = re.compile(
-    r"^(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+)|-(alpha|beta|rc)(?:[.-]?([\d.]+))?)?$",
-    re.IGNORECASE,
-)
+REQUEST_TIMEOUT = 4
+logger = get_logger(__name__)
+
+
+def _parse_version(version: str) -> Version:
+    cleaned = version.strip().lstrip("vV")
+    try:
+        return Version(cleaned)
+    except InvalidVersion:
+        # Older MossView beta tags appended a timestamp after the beta serial.
+        match = re.fullmatch(
+            r"(\d+\.\d+\.\d+)-(alpha|beta|rc)-(\d+(?:\.\d+)*)",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if not match:
+            raise
+        base, channel, serial = match.groups()
+        parts = serial.split(".")
+        prefix = {"alpha": "a", "beta": "b", "rc": "rc"}[channel.lower()]
+        normalized = f"{base}{prefix}{parts[0]}"
+        if len(parts) > 1:
+            normalized += "+" + ".".join(parts[1:])
+        return Version(normalized)
 
 
 def is_prerelease_version(version: str) -> bool:
-    """Retorna True se a versão possuir sufixo de pré-lançamento (-alpha, -beta, -rc, a/b/rc)."""
-    cleaned = version.lstrip("vV").strip()
-    match = VERSION_PATTERN.fullmatch(cleaned)
-    if not match:
-        return any(tag in cleaned.lower() for tag in ("-alpha", "-beta", "-rc"))
-    return bool(match.group(4) or match.group(6))
-
-
-def load_build_info(default_version: str) -> tuple[str, bool]:
-    app_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-    build_info = app_dir / "build_info.json"
-    if not build_info.exists():
-        version_file = app_dir / "version.txt"
-        if not version_file.exists():
-            version_file = Path(__file__).resolve().parent.parent / "version.txt"
-        if not version_file.exists():
-            return default_version, is_prerelease_version(default_version)
-
-        version_key = (
-            "pre-release" if is_prerelease_version(default_version) else "release"
-        )
-        versions = {}
-        for line in version_file.read_text(encoding="utf-8").splitlines():
-            key, separator, value = line.partition("=")
-            if separator and key.strip() in {"release", "pre-release"}:
-                versions[key.strip()] = value.strip()
-        version = versions.get(version_key, default_version)
-        return version, is_prerelease_version(version)
-
-    data = json.loads(build_info.read_text(encoding="utf-8"))
-    version = data.get("version")
-    beta = data.get("beta")
-    if not isinstance(version, str) or not isinstance(beta, bool):
-        raise ValueError("Invalid build_info.json")
-    return version, (beta or is_prerelease_version(version))
-
-
-def _version_key(version: str) -> tuple[int, ...]:
-    cleaned = version.strip()
-    if cleaned.lower().startswith("v"):
-        cleaned = cleaned[1:]
-    match = VERSION_PATTERN.fullmatch(cleaned)
-    if not match:
-        raise ValueError(f"Unsupported version: {version}")
-
-    major, minor, patch, pep_pre, pep_num, dash_pre, dash_num = match.groups()
-    pre = (pep_pre or dash_pre or "").lower()
-    pre_map = {"a": 0, "alpha": 0, "b": 1, "beta": 1, "rc": 2, "": 3}
-    rank = pre_map[pre]
-
-    raw_num = pep_num if pep_num is not None else (dash_num or "0")
-    num_parts = tuple(int(part) for part in raw_num.split(".") if part.isdigit()) or (0,)
-    return (int(major), int(minor), int(patch), rank, *num_parts)
+    """Detecta o canal pela versão PEP 440."""
+    return _parse_version(version).is_prerelease
 
 
 def find_latest_update(
     current_version: str,
-    beta: Optional[bool] = None,
     timeout: float = REQUEST_TIMEOUT,
 ) -> Optional[dict]:
     """Consulta GitHub Releases e retorna a atualização mais recente compatível com o canal."""
-    include_prereleases = (
-        is_prerelease_version(current_version) if beta is None else bool(beta)
+    current = _parse_version(current_version)
+    installed_beta = current.is_prerelease
+    channel = "Beta" if installed_beta else "Estável"
+    logger.info(
+        "Verificando atualizações: versão local=%s, canal=%s",
+        current_version,
+        channel,
     )
     request = Request(
         f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=100",
         headers={"Accept": "application/vnd.github+json", "User-Agent": "MossView"},
     )
-    with urlopen(request, timeout=timeout) as response:
-        releases = json.load(response)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            releases = json.load(response)
+    except (OSError, TimeoutError, ValueError):
+        logger.exception("Falha na verificação de atualizações do GitHub")
+        raise
     if not isinstance(releases, list):
         raise ValueError("Invalid GitHub releases response")
 
@@ -95,27 +78,34 @@ def find_latest_update(
     for release in releases:
         if not isinstance(release, dict) or release.get("draft"):
             continue
-        if bool(release.get("prerelease")) != include_prereleases:
+        if not installed_beta and release.get("prerelease"):
             continue
         tag = release.get("tag_name")
         if not isinstance(tag, str):
             continue
         try:
-            _version_key(tag)
-        except ValueError:
+            _parse_version(tag)
+        except InvalidVersion:
             continue
         available.append(release)
 
     if not available:
+        logger.info("Nenhuma atualização compatível encontrada")
         return None
 
-    latest = max(available, key=lambda release: _version_key(release["tag_name"]))
-    if _version_key(latest["tag_name"]) <= _version_key(current_version):
-        return None
-
+    latest = max(available, key=lambda release: _parse_version(release["tag_name"]))
+    latest_version = _parse_version(latest["tag_name"])
     version = latest["tag_name"]
     if version.lower().startswith("v"):
         version = version[1:]
+    logger.info(
+        "Versão remota encontrada=%s, canal=%s",
+        version,
+        "Beta" if latest.get("prerelease") else "Estável",
+    )
+    if latest_version <= current:
+        logger.info("Nenhuma versão remota mais recente encontrada")
+        return None
 
     assets = [
         {
@@ -134,43 +124,16 @@ def find_latest_update(
     }
 
 
-def is_installed_app() -> bool:
-    """Detecta se o executável congelado está rodando como instalação (Inno Setup / Program Files)."""
-    if not getattr(sys, "frozen", False):
-        return False
-    exe_dir = Path(sys.executable).resolve().parent
-    if (exe_dir / "unins000.exe").exists():
-        return True
-    return "program files" in str(exe_dir).lower()
-
-
-def select_windows_asset(
-    assets: list[dict], installed: Optional[bool] = None
-) -> Optional[dict]:
-    """Seleciona o ativo Windows mais adequado (.exe instalador, .zip ou .exe portátil)."""
-    if not assets:
-        return None
-    use_installer = is_installed_app() if installed is None else installed
-
-    def _find(predicate: Callable[[str], bool]) -> Optional[dict]:
-        for asset in assets:
-            name = str(asset.get("name", "")).lower()
-            if predicate(name):
-                return asset
-        return None
-
-    if use_installer:
-        return (
-            _find(lambda n: n.endswith(".exe") and "setup" in n)
-            or _find(lambda n: n.endswith(".zip") and "win" in n)
-            or _find(lambda n: n.endswith(".zip"))
-            or _find(lambda n: n.endswith(".exe") and "portable" in n)
-        )
-    return (
-        _find(lambda n: n.endswith(".zip") and "win" in n)
-        or _find(lambda n: n.endswith(".zip"))
-        or _find(lambda n: n.endswith(".exe") and "portable" in n)
-        or _find(lambda n: n.endswith(".exe"))
+def select_windows_asset(assets: list[dict]) -> Optional[dict]:
+    """Localiza o instalador Windows publicado na release."""
+    return next(
+        (
+            asset
+            for asset in assets
+            if str(asset.get("name", "")).lower().startswith("instalador_mossview")
+            and str(asset.get("name", "")).lower().endswith(".exe")
+        ),
+        None,
     )
 
 
@@ -182,12 +145,13 @@ def download_update_asset(
     timeout: float = 15.0,
 ) -> Path:
     """Baixa o ativo da release para a pasta temporária do sistema com progresso em bytes."""
-    target_dir = dest_dir or (Path(tempfile.gettempdir()) / "mossview-update")
+    target_dir = dest_dir or Path(tempfile.gettempdir())
     target_dir.mkdir(parents=True, exist_ok=True)
     final_path = target_dir / filename
     part_path = target_dir / f"{filename}.part"
 
     request = Request(url, headers={"User-Agent": "MossView"})
+    logger.info("Iniciando download da atualização: %s", url)
     with urlopen(request, timeout=timeout) as response:
         total = int(response.headers.get("Content-Length") or 0)
         downloaded = 0
@@ -202,107 +166,28 @@ def download_update_asset(
                     progress_callback(downloaded, total)
 
     part_path.replace(final_path)
+    logger.info("Download concluído: %s", final_path)
     return final_path
 
 
-def build_windows_update_script(
-    downloaded_path: Path,
-    exe_path: Path,
-    pid: int,
-    needs_elevation: bool = False,
-) -> str:
-    """Gera script .bat que aguarda o encerramento do PID atual e aplica a atualização no Windows."""
-    dl = str(downloaded_path)
-    exe = str(exe_path)
-    install_dir = str(exe_path.parent)
-    dl_dir = str(downloaded_path.parent)
-    name_lower = downloaded_path.name.lower()
-
-    if name_lower.endswith(".zip"):
-        ps_cmd = (
-            f"Expand-Archive -LiteralPath '{dl}' -DestinationPath '{install_dir}' -Force"
-        )
-        if needs_elevation:
-            apply_cmd = (
-                f'powershell -NoProfile -Command "Start-Process powershell -ArgumentList '
-                f'\'-NoProfile -Command {ps_cmd}\' -Verb RunAs -Wait"'
-            )
-        else:
-            apply_cmd = f'powershell -NoProfile -Command "{ps_cmd}"'
-    elif "setup" in name_lower:
-        if needs_elevation:
-            apply_cmd = (
-                f'powershell -NoProfile -Command "$p=Start-Process -FilePath \'{dl}\' '
-                f'-ArgumentList \'/VERYSILENT\',\'/SUPPRESSMSGBOXES\',\'/NORESTART\' '
-                f'-Verb RunAs -Wait -PassThru; exit $p.ExitCode"'
-            )
-        else:
-            apply_cmd = (
-                f'start /wait "" "{dl}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-            )
-    else:
-        if needs_elevation:
-            apply_cmd = (
-                f'powershell -NoProfile -Command "Start-Process cmd -ArgumentList '
-                f'\'/c move /y \\"{dl}\\" \\"{exe}\\"\' -Verb RunAs -Wait"'
-            )
-        else:
-            apply_cmd = f'move /y "{dl}" "{exe}"'
-
-    return "\r\n".join(
-        [
-            "@echo off",
-            "setlocal",
-            ":wait_pid",
-            f'tasklist /FI "PID eq {pid}" 2>NUL | find /I "{pid}" >NUL',
-            'if "%ERRORLEVEL%"=="0" (',
-            "    timeout /t 1 /nobreak >NUL",
-            "    goto wait_pid",
-            ")",
-            apply_cmd,
-            "if errorlevel 1 goto update_failed",
-            f'if not exist "{exe}" goto update_failed',
-            f'if exist "{dl}" del /f /q "{dl}" >NUL 2>&1',
-            f'rmdir /s /q "{dl_dir}" >NUL 2>&1',
-            f'start "" /D "{install_dir}" "{exe}"',
-            "goto update_done",
-            ":update_failed",
-            f'start "" /D "{install_dir}" "{exe}"',
-            ":update_done",
-            'del /f /q "%~f0" >NUL 2>&1',
-            "",
-        ]
-    )
-
-
 def apply_update(downloaded_path: Path) -> bool:
-    """
-    Aplica a atualização no Windows via script auxiliar fora do executável em uso.
-    Retorna False em modo desenvolvimento (não frozen) para não sobrescrever o repositório Git.
-    """
+    """Inicia o instalador silencioso e encerra o processo instalado."""
     if not getattr(sys, "frozen", False):
+        logger.warning("Instalação ignorada em modo de desenvolvimento")
         return False
     if sys.platform != "win32":
+        logger.warning("Instalação automática indisponível nesta plataforma")
         return False
 
-    exe_path = Path(sys.executable).resolve()
-    needs_elevation = "program files" in str(exe_path.parent).lower()
-    pid = os.getpid()
-    script_text = build_windows_update_script(
-        downloaded_path=downloaded_path.resolve(),
-        exe_path=exe_path,
-        pid=pid,
-        needs_elevation=needs_elevation,
-    )
-    bat_path = Path(tempfile.gettempdir()) / f"mossview-apply-update-{pid}.bat"
-    bat_path.write_text(script_text, encoding="utf-8")
-
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-        subprocess, "CREATE_NO_WINDOW", 0
-    )
+    installer_path = downloaded_path.resolve()
+    logger.info("Disparando instalador silencioso: %s", installer_path)
     subprocess.Popen(
-        ["cmd.exe", "/c", str(bat_path)],
-        creationflags=flags,
-        close_fds=True,
+        [
+            str(installer_path),
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+        ]
     )
-    return True
+    logger.info("Encerrando MossView para liberar os arquivos ao instalador")
+    os._exit(0)

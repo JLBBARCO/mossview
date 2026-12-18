@@ -211,6 +211,10 @@ Release versions are controlled by `version.txt`:
 - `pre-release` is used for beta releases.
 
 Stable releases run from the `main` branch. Beta releases run from the `beta` branch.
+Installed builds check GitHub Releases in the background. Stable builds receive
+stable releases only; beta builds can receive beta releases and migrate to stable.
+After confirmation, the Windows installer runs silently and relaunches MossView.
+Application logs are written to `%LOCALAPPDATA%\MossView\mossview.log` and rotated.
 
 ## License
 

@@ -14,6 +14,13 @@ from typing import Optional
 
 import numpy as np
 
+try:
+    from ..logger import get_logger
+except ImportError:
+    from logger import get_logger
+
+logger = get_logger(__name__)
+
 
 _FLOAT_RE = re.compile(r"[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?")
 _ASSIGN_RE = re.compile(
@@ -615,7 +622,7 @@ def analyze_and_process(
     else:
         plt_data = solve_mossbauer_fit(velocity, normalized, job)
 
-    return ProcessedSpectrum(
+    result = ProcessedSpectrum(
         job=job,
         mos=mos,
         raw_velocity=raw_velocity,
@@ -631,6 +638,13 @@ def analyze_and_process(
         needs_correction=bool(diagnostics),
         plt_data=plt_data,
     )
+    logger.info(
+        "Cálculo concluído: PFP=%.5f, G=%.5f, BKG=%.5f",
+        result.pfp,
+        result.geometry_effect,
+        result.background,
+    )
+    return result
 
 
 def _folding_asymmetry(channels: list[float], nd: int, pfp: float) -> float:

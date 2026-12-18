@@ -12,6 +12,13 @@ import subprocess
 import sys
 from typing import Callable, Optional
 
+try:
+    from ..logger import get_logger
+except ImportError:
+    from logger import get_logger
+
+logger = get_logger(__name__)
+
 
 def get_downloads_dir() -> Path:
     """Retorna a pasta Downloads do usuário."""
@@ -72,19 +79,33 @@ def save_with_fallback(
         fallback_dir = get_downloads_dir()
         fallback_dir.mkdir(parents=True, exist_ok=True)
         fallback = fallback_dir / filename
-        writer(fallback)
+        try:
+            writer(fallback)
+        except OSError:
+            logger.exception("Falha ao salvar arquivo no fallback Downloads: %s", fallback)
+            raise
+        logger.warning(
+            "Destino protegido; exportação redirecionada para Downloads: %s", fallback
+        )
         return fallback, True
 
     primary = preferred_dir / filename
     try:
         preferred_dir.mkdir(parents=True, exist_ok=True)
         writer(primary)
+        logger.info("Arquivo exportado: %s", primary)
         return primary, False
     except (PermissionError, OSError):
+        logger.exception("Falha ao salvar %s; usando fallback Downloads", primary)
         fallback_dir = get_downloads_dir()
         fallback_dir.mkdir(parents=True, exist_ok=True)
         fallback = fallback_dir / filename
-        writer(fallback)
+        try:
+            writer(fallback)
+        except OSError:
+            logger.exception("Falha ao salvar arquivo no fallback Downloads: %s", fallback)
+            raise
+        logger.info("Arquivo exportado em fallback: %s", fallback)
         return fallback, True
 
 

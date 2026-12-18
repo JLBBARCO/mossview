@@ -2,11 +2,14 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
 
+CORE_APP = Path(__file__).parents[1] / "core-app"
+sys.path.insert(0, str(CORE_APP))
 SPEC = importlib.util.spec_from_file_location(
-    "mossview_updater", Path(__file__).parents[1] / "core-app" / "updater.py"
+    "mossview_updater", CORE_APP / "updater.py"
 )
 updater = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(updater)
@@ -35,28 +38,38 @@ def test_finds_latest_release_for_matching_channel():
             "html_url": "https://github.com/jlbbarco/mossview/releases/tag/v1.5.0b1",
             "assets": [],
         },
+        {
+            "tag_name": "v9.0.0",
+            "prerelease": False,
+            "draft": True,
+            "html_url": "https://github.com/jlbbarco/mossview/releases/tag/v9.0.0",
+            "assets": [],
+        },
     ]
-    response = io.BytesIO(json.dumps(releases).encode())
 
+    response = io.BytesIO(json.dumps(releases).encode())
+    with patch.object(updater, "urlopen", return_value=response) as open_url:
+        assert updater.find_latest_update("1.3.0") == {
+            "version": "1.4.0",
+            "url": releases[0]["html_url"],
+            "prerelease": False,
+            "assets": [],
+        }
+    request = open_url.call_args.args[0]
+    assert request.get_header("Accept") == "application/vnd.github+json"
+    assert open_url.call_args.kwargs["timeout"] == 4
+
+    response = io.BytesIO(json.dumps(releases).encode())
     with patch.object(updater, "urlopen", return_value=response):
-        assert updater.find_latest_update("1.4.0", beta=True) == {
+        assert updater.find_latest_update("1.4.0b1") == {
             "version": "1.5.0b2",
             "url": releases[1]["html_url"],
             "prerelease": True,
             "assets": [],
         }
 
-    response = io.BytesIO(json.dumps(releases).encode())
-    with patch.object(updater, "urlopen", return_value=response):
-        assert updater.find_latest_update("1.3.0", beta=False) == {
-            "version": "1.4.0",
-            "url": releases[0]["html_url"],
-            "prerelease": False,
-            "assets": [],
-        }
 
-
-def test_beta_channel_only_checks_prereleases():
+def test_beta_channel_accepts_beta_and_stable_migration():
     releases = [
         {
             "tag_name": "v2.2.0",
@@ -79,16 +92,17 @@ def test_beta_channel_only_checks_prereleases():
         },
     ]
     response = io.BytesIO(json.dumps(releases).encode())
+    with patch.object(updater, "urlopen", return_value=response):
+        result = updater.find_latest_update("2.1.0-beta.1")
+        assert result is not None
+        assert result["version"] == "2.2.0"
+        assert result["prerelease"] is False
 
+    response = io.BytesIO(json.dumps(releases[1:]).encode())
     with patch.object(updater, "urlopen", return_value=response):
         result = updater.find_latest_update("2.1.0-beta.1")
         assert result is not None
         assert result["version"] == "2.1.0-beta.2"
-        assert result["prerelease"] is True
-
-    response = io.BytesIO(json.dumps(releases[:1]).encode())
-    with patch.object(updater, "urlopen", return_value=response):
-        assert updater.find_latest_update("2.1.0-beta.1") is None
 
 
 def test_does_not_offer_same_or_newer_version():
@@ -103,11 +117,11 @@ def test_does_not_offer_same_or_newer_version():
     response = io.BytesIO(json.dumps(releases).encode())
 
     with patch.object(updater, "urlopen", return_value=response):
-        assert updater.find_latest_update("1.5.0", beta=False) is None
+        assert updater.find_latest_update("1.5.0") is None
 
     response = io.BytesIO(json.dumps(releases).encode())
     with patch.object(updater, "urlopen", return_value=response):
-        assert updater.find_latest_update("1.6.0", beta=False) is None
+        assert updater.find_latest_update("1.6.0") is None
 
 
 def test_beta_alias_and_extended_prerelease_tags():
@@ -122,7 +136,7 @@ def test_beta_alias_and_extended_prerelease_tags():
     response = io.BytesIO(json.dumps(releases).encode())
 
     with patch.object(updater, "urlopen", return_value=response):
-        assert updater.find_latest_update("2.0.2-beta", beta=True) is None
+        assert updater.find_latest_update("2.0.2-beta") is None
 
     assert updater.is_prerelease_version("2.0.3-beta-26.12.16.14.0") is True
     assert updater.is_prerelease_version("2.0.3-alpha.1") is True
@@ -130,24 +144,13 @@ def test_beta_alias_and_extended_prerelease_tags():
     assert updater.is_prerelease_version("2.0.3") is False
 
 
-def test_load_build_info_uses_canonical_version_file(tmp_path, monkeypatch):
-    (tmp_path / "version.txt").write_text(
-        "release=2.1.0\npre-release=2.1.0-beta.1\n", encoding="utf-8"
-    )
-    monkeypatch.setattr(updater.sys, "_MEIPASS", str(tmp_path), raising=False)
-
-    assert updater.load_build_info("2.0.3") == ("2.1.0", False)
-    assert updater.load_build_info("2.0.3-beta") == ("2.1.0-beta.1", True)
-
-
 def test_select_windows_asset_and_download(tmp_path):
     assets = [
         {"name": "MossView-Portable-Windows.exe", "url": "https://example.com/p.exe", "size": 10},
-        {"name": "MossView-Setup-2.0.4.exe", "url": "https://example.com/s.exe", "size": 20},
+        {"name": "Instalador_MossView-2.0.4.exe", "url": "https://example.com/s.exe", "size": 20},
         {"name": "MossView-Portable-Windows.zip", "url": "https://example.com/p.zip", "size": 15},
     ]
-    assert updater.select_windows_asset(assets, installed=True)["name"] == "MossView-Setup-2.0.4.exe"
-    assert updater.select_windows_asset(assets, installed=False)["name"] == "MossView-Portable-Windows.zip"
+    assert updater.select_windows_asset(assets)["name"] == "Instalador_MossView-2.0.4.exe"
 
     class _FakeResp(io.BytesIO):
         headers = {"Content-Length": "11"}
@@ -170,33 +173,25 @@ def test_select_windows_asset_and_download(tmp_path):
     assert progress_calls == [(11, 11)]
 
 
-def test_build_windows_update_script_and_dev_mode_guard(tmp_path):
-    exe_path = Path(r"C:\Program Files\MossView\MossView.exe")
-    setup_path = tmp_path / "MossView-Setup-2.0.4.exe"
-    script = updater.build_windows_update_script(
-        setup_path, exe_path, pid=4321, needs_elevation=True
-    )
-    assert "4321" in script
-    assert "/VERYSILENT" in script
-    assert "-Verb RunAs" in script
-    assert "-PassThru" in script
-    assert f'start "" /D "{exe_path.parent}" "{exe_path}"' in script
-    assert "if errorlevel 1 goto update_failed" in script
-    assert str(exe_path) in script
-
-    portable_path = tmp_path / "MossView-Portable-Windows.exe"
-    portable_script = updater.build_windows_update_script(
-        portable_path, exe_path, pid=4321, needs_elevation=False
-    )
-    assert f'move /y "{portable_path}" "{exe_path}"' in portable_script
-    assert f'start "" /D "{exe_path.parent}" "{exe_path}"' in portable_script
-
-    zip_path = tmp_path / "MossView-Portable-Windows.zip"
-    zip_script = updater.build_windows_update_script(
-        zip_path, Path(r"D:\Portable\mossview.exe"), pid=999, needs_elevation=False
-    )
-    assert "Expand-Archive" in zip_script
-    assert "999" in zip_script
-
-    # Em modo desenvolvimento (não frozen), nunca substitui executáveis
+def test_apply_update_uses_silent_installer_and_dev_mode_guard(tmp_path, monkeypatch):
+    setup_path = tmp_path / "Instalador_MossView-2.0.4.exe"
+    setup_path.write_text("", encoding="utf-8")
+    monkeypatch.setattr(updater.sys, "frozen", False, raising=False)
     assert updater.apply_update(setup_path) is False
+
+    calls = []
+    monkeypatch.setattr(updater.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda args: calls.append(args))
+    monkeypatch.setattr(updater.os, "_exit", lambda code: calls.append(code))
+
+    updater.apply_update(setup_path)
+    assert calls == [
+        [
+            str(setup_path.resolve()),
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+        ],
+        0,
+    ]
