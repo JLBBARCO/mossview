@@ -1,45 +1,81 @@
 name: Publish to PyPI
 
 on:
-    workflow_run:
-        workflows: ["Automated Release"]
-        types: [completed]
-    workflow_dispatch:
+  workflow_run:
+    workflows: ["Automated Release", "Automated Pre-release"]
+    types: [completed]
 
 jobs:
-    pypi-publish:
-        name: Upload release to PyPI
-        if: >-
-            github.event_name == 'workflow_dispatch' ||
-            (
-                github.event.workflow_run.conclusion == 'success' &&
-                contains(fromJSON('["main", "beta"]'), github.event.workflow_run.head_branch)
-            )
-        runs-on: ubuntu-latest
-        permissions:
-            id-token: write
-            contents: read
+  pypi-publish:
+    name: Upload release to PyPI
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      contains(fromJSON('["main", "beta"]'), github.event.workflow_run.head_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
 
-        steps:
-            - name: Checkout release commit
-              uses: actions/checkout@v4
-              with:
-                  ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.event.workflow_run.head_branch }}
-                  fetch-depth: 0
-                  sparse-checkout-cone-mode: false
-                  sparse-checkout: |
-                      /*
-                      !/legado/
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/legado/
 
-            - name: Set up Python
-              uses: actions/setup-python@v5
-              with:
-                  python-version: "3.x"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
 
-            - name: Build package
-              run: |
-                  python -m pip install --upgrade pip build
-                  python -m build
+      - name: Build package
+        env:
+          BRANCH_NAME: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
 
-            - name: Publish package to PyPI
-              uses: pypa/gh-action-pypi-publish@release/v1
+          branch = os.environ["BRANCH_NAME"]
+          key = "release" if branch == "main" else "pre-release"
+          prefix = f"{key}="
+          versions = [
+              line[len(prefix):].strip()
+              for line in Path("version.txt").read_text(encoding="utf-8").splitlines()
+              if line.startswith(prefix)
+          ]
+          if len(versions) != 1 or not versions[0]:
+              raise SystemExit(f"version.txt must contain exactly one {prefix} value")
+          version = versions[0]
+          if branch == "beta":
+              version = re.sub(
+                  r"-beta(\d*)$",
+                  lambda match: f"b{match.group(1) or '0'}",
+                  version,
+              )
+              if not re.search(r"(a|b|rc)\d+$", version):
+                  version += "b0"
+          if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:(?:a|b|rc)\d+)?", version):
+              raise SystemExit(f"Invalid package version: {version}")
+          pyproject = Path("pyproject.toml")
+          content = pyproject.read_text(encoding="utf-8")
+          updated, count = re.subn(
+              r'(?m)^version\s*=\s*"[^"]+"',
+              f'version = "{version}"',
+              content,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("Could not find project.version in pyproject.toml")
+          pyproject.write_text(updated, encoding="utf-8")
+          PY
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Publish package to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

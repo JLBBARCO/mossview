@@ -5,18 +5,37 @@
 *.pyc
 *.pyo
 *.pyd
-.__pycache__/
+__pycache__/
 .venv/
+.pytest_cache/
 
 # Mössbauer files
 *.mos
 *.job
-data-control/
+*.plt
+*.res
+*.$$$
+legado/**/*.cfg
+/stderr.txt
+/stdout.txt
 
 # Node modules
 node_modules/
-.vercel
-.env*
+.vercel/
+.env
+.env.*
+!.env.example
 
 # Local Netlify folder
 .netlify
+
+# AI agents
+agents/
+.agents/
+ai-resume.md
+
+# Compiler and build files
+/build/
+/dist/
+/MossView-windows.spec
+/MossView-Portable-Windows.spec
