@@ -256,7 +256,7 @@ class MossViewGUI(BaseAppWindow):
         self.bind("<Control-s>", self._on_ctrl_s)
         self.bind("<Control-S>", self._on_ctrl_s)
         self._bind_tab_shortcuts(self)
-        self.after(1500, self._check_for_updates)
+        # self.after(1500, self._check_for_updates)
 
         # Carrega arquivos iniciais apenas se ambos forem explicitamente fornecidos
         if initial_mos and initial_job:
