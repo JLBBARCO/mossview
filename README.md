@@ -216,6 +216,13 @@ stable releases only; beta builds can receive beta releases and migrate to stabl
 After confirmation, the Windows installer runs silently and relaunches MossView.
 Application logs are written to `%LOCALAPPDATA%\MossView\mossview.log` and rotated.
 
+Stable releases also trigger the [WinGet workflow](.github/workflows/winget.yml) to open a pull request
+updating `JLBBARCO.MossView` in [winget-pkgs](https://github.com/microsoft/winget-pkgs).
+To enable it, add a classic personal access token with `public_repo` and `workflow`
+scopes as the `WINGET_TOKEN` repository secret, and fork `microsoft/winget-pkgs`
+under the `JLBBARCO` account. The package's first version must already be accepted
+in WinGet before automated updates can run.
+
 ## License
 
 Distributed under the MIT License. See [LICENSE](LICENSE).
